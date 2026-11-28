@@ -1,10 +1,13 @@
 (() => {
   const room = window.BotRoomScene;
+  const sim = new URLSearchParams(location.search).get('sim') === '1';
+  if (sim) document.body.classList.add('sim-mode');
   const seatMap = document.getElementById('seat-map');
   const labels = Array.from({length:room.seatCount}, (_, index) => {
     const number = String(index + 1).padStart(2, '0');
     const label = document.createElement('span');
     label.className = 'seat';
+    label.dataset.seat = String(index + 1);
     label.setAttribute('role', 'listitem');
     label.setAttribute('aria-label', number + ' 号座位');
     label.textContent = number;
@@ -15,7 +18,7 @@
     const label = labels[number - 1];
     label.style.left = x.toFixed(3) + '%';
     label.style.top = y.toFixed(3) + '%';
-  });
+  }, {mode:'live'});
   document.getElementById('room-title').focus({preventScroll:true});
 
   const embedded = parent !== window && new URLSearchParams(location.search).get('from') === 'cabin';
@@ -33,4 +36,12 @@
     });
     parent.postMessage('cabin-classroom-ready', location.origin);
   }
+
+  window.CabinClassroomPresence?.start();
+  if (!sim) return;
+  const panel = document.getElementById('sim-panel');
+  if (panel) panel.hidden = false;
+  const script = document.createElement('script');
+  script.src = 'assets/simulator.js';
+  document.body.append(script);
 })();

@@ -1,0 +1,18 @@
+{
+  "name": "两人离座走道再坐下",
+  "intervalMs": 400,
+  "steps": [
+    {"t": 0, "studentNo": "01", "x": -4.03, "z": -3.07, "state": "seated"},
+    {"t": 0, "studentNo": "02", "x": -2.83, "z": -3.07, "state": "seated"},
+    {"t": 400, "studentNo": "01", "x": -3.4, "z": -2.5, "state": "walking"},
+    {"t": 800, "studentNo": "01", "x": -2.4, "z": -1.6, "state": "walking"},
+    {"t": 800, "studentNo": "02", "x": -2.2, "z": -2.0, "state": "walking"},
+    {"t": 1200, "studentNo": "01", "x": -1.7, "z": -0.4, "state": "walking"},
+    {"t": 1600, "studentNo": "01", "x": -1.7, "z": 0.9, "state": "walking"},
+    {"t": 1600, "studentNo": "02", "x": -1.15, "z": -0.3, "state": "walking"},
+    {"t": 2000, "studentNo": "01", "x": -2.3, "z": -1.3, "state": "walking"},
+    {"t": 2400, "studentNo": "01", "x": -3.3, "z": -2.4, "state": "walking"},
+    {"t": 2400, "studentNo": "02", "x": -2.83, "z": -3.07, "state": "seated"},
+    {"t": 2800, "studentNo": "01", "x": -4.03, "z": -3.07, "state": "seated"}
+  ]
+}

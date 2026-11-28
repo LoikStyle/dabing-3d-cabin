@@ -59,7 +59,14 @@ const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0'
 const keyDigest = async key => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(key))));
 
 function sameDigest(first, second) {
-  return crypto.subtle.timingSafeEqual(encoder.encode(first), encoder.encode(second));
+  const left = encoder.encode(first);
+  const right = encoder.encode(second);
+  if (left.byteLength !== right.byteLength) return false;
+  // Workers provide timingSafeEqual on subtle. The loop keeps local Node on the same check.
+  if (typeof crypto.subtle.timingSafeEqual === 'function') return crypto.subtle.timingSafeEqual(left, right);
+  let mismatch = 0;
+  for (let index = 0; index < left.length; index++) mismatch |= left[index] ^ right[index];
+  return mismatch === 0;
 }
 
 function readText(value, label, limit, {optional = false, multiline = false} = {}) {
@@ -330,8 +337,582 @@ async function manageMembers(env, payload) {
   throw new RequestError(400, '请从设置页选择密钥操作。');
 }
 
+// Classroom presence. Seat centers match classroom/assets/scene.js; do not invent a second floor plan.
+const classPrefix = '/api/class';
+const tableBanks = [-3.43, 0, 3.43];
+const seatPlan = (() => {
+  const seats = [];
+  for (let row = 0; row < 7; row++) {
+    const banks = row === 6 ? [tableBanks[0], tableBanks[2], tableBanks[1]] : tableBanks;
+    const zDesk = -3.78 + row * 1.48;
+    for (const bankX of banks) {
+      for (const offset of [-0.60, 0.60]) seats.push({x: bankX + offset, z: zDesk + 0.71});
+    }
+  }
+  return seats;
+})();
+const positionStates = new Set(['seated', 'walking', 'uncertain', 'frozen']);
+const positionSources = new Set(['sim', 'yolo', 'manual']);
+const waitingPoint = {x: 0, z: -5.4};
+
+function round4(value) {
+  return Math.round(value * 10000) / 10000;
+}
+
+function seatCenter(seat) {
+  return seat >= 1 && seat <= seatPlan.length ? seatPlan[seat - 1] : null;
+}
+
+function nearestSeat(x, z) {
+  let best = null;
+  let bestDistance = 0.45;
+  seatPlan.forEach((seat, index) => {
+    const distance = Math.hypot(x - seat.x, z - seat.z);
+    if (distance <= bestDistance) {
+      bestDistance = distance;
+      best = index + 1;
+    }
+  });
+  return best;
+}
+
+function clampCoordinate(value, min, max) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return round4(Math.min(max, Math.max(min, value)));
+}
+
+async function readClassJson(request) {
+  if (request.headers.get('Content-Type')?.split(';')[0].trim() !== 'application/json' || !request.body) {
+    throw new RequestError(415, '请提交 JSON。');
+  }
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder('utf-8', {fatal:true});
+  let size = 0;
+  let text = '';
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 80_000) throw new RequestError(413, '教室资料太长。');
+      text += decoder.decode(value, {stream:true});
+    }
+    const value = JSON.parse(text + decoder.decode());
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
+    return value;
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    throw new RequestError(400, '无法读取教室资料。');
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+async function matchSecret(supplied, expected) {
+  const given = normalizeKey(supplied);
+  const secret = normalizeKey(expected);
+  if (!given || !secret) return false;
+  const [left, right] = await Promise.all([keyDigest(given), keyDigest(secret)]);
+  return sameDigest(left, right);
+}
+
+async function requireAdmin(env, key) {
+  if (!normalizeKey(env.CLASS_ADMIN_KEY)) throw new RequestError(503, '教室管理密钥暂未启用。');
+  if (!await matchSecret(key, env.CLASS_ADMIN_KEY)) throw new RequestError(401, '教室管理密钥不正确。');
+}
+
+async function requireTracker(env, key) {
+  if (!normalizeKey(env.CLASS_TRACKER_KEY)) throw new RequestError(503, '跟踪密钥暂未启用。');
+  if (!await matchSecret(key, env.CLASS_TRACKER_KEY)) throw new RequestError(401, '跟踪密钥不正确。');
+}
+
+async function requireClassCode(env, classCode) {
+  const expected = normalizeKey(env.CLASS_CODE_HASH).toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(expected)) throw new RequestError(503, '学期口令暂未设置。');
+  const supplied = typeof classCode === 'string' ? classCode.trim() : '';
+  if (!supplied || supplied.length > 200) throw new RequestError(401, '学期口令不正确。');
+  if (!sameDigest(await keyDigest(supplied), expected)) throw new RequestError(401, '学期口令不正确。');
+}
+
+function readStudentNo(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!/^[\w\u4e00-\u9fff-]{1,32}$/.test(text)) throw new RequestError(400, '学号需要 1 到 32 个字符。');
+  return text;
+}
+
+function readDefaultSeat(value) {
+  if (value == null || value === '') return null;
+  if (!Number.isInteger(value) || value < 1 || value > 42) throw new RequestError(400, '默认座位需要是 1 到 42。');
+  return value;
+}
+
+function readBotStyle(value) {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'object' || Array.isArray(value)) throw new RequestError(400, 'Bot 外观格式不正确。');
+  const style = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (!/^[A-Za-z][A-Za-z0-9]{0,24}$/.test(key)) throw new RequestError(400, 'Bot 外观格式不正确。');
+    if (item == null || typeof item === 'number' || typeof item === 'boolean') style[key] = item;
+    else if (typeof item === 'string' && item.length <= 80 && !/[\x00-\x1f]/.test(item)) style[key] = item;
+    else throw new RequestError(400, 'Bot 外观格式不正确。');
+  }
+  if (Object.keys(style).length > 12) throw new RequestError(400, 'Bot 外观格式不正确。');
+  return JSON.stringify(style);
+}
+
+function parseBotStyle(value) {
+  if (!value) return null;
+  try {
+    const style = JSON.parse(value);
+    return style && typeof style === 'object' && !Array.isArray(style) ? style : null;
+  } catch {
+    return null;
+  }
+}
+
+function readCommunityBotId(value) {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'string' || !botId.test(value)) throw new RequestError(400, '社区 Bot 编号不正确。');
+  return value;
+}
+
+function studentPublic(row) {
+  return {
+    id: row.id,
+    studentNo: row.student_no,
+    displayName: row.display_name,
+    defaultSeat: row.default_seat ?? null,
+    bound: row.bound_at != null,
+  };
+}
+
+function sessionPublic(row, brief = false) {
+  if (!row) return null;
+  const session = {id: row.id, title: row.title, status: row.status};
+  if (!brief) {
+    session.startsAt = row.starts_at;
+    session.endsAt = row.ends_at ?? null;
+  }
+  return session;
+}
+
+function occupantPublic(row, withStyle = false) {
+  const occupant = {
+    studentId: row.student_id,
+    studentNo: row.student_no,
+    displayName: row.display_name,
+    seat: row.seat ?? null,
+    x: row.x,
+    z: row.z,
+    state: row.state,
+    source: row.source,
+    updatedAt: row.updated_at,
+  };
+  if (withStyle) {
+    occupant.botStyle = parseBotStyle(row.bot_style);
+    occupant.communityBotId = row.community_bot_id ?? null;
+  }
+  return occupant;
+}
+
+function arrivePageUrl(env) {
+  const origin = String(env.CABIN_SITE_ORIGIN || 'https://ayang0097.github.io').replace(/\/$/, '');
+  const local = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin);
+  return origin + (local ? '' : '/dabing-3d-cabin') + '/classroom/arrive.html';
+}
+
+function initialPose(student) {
+  const seat = seatCenter(student.default_seat);
+  if (seat) return {x: round4(seat.x), z: round4(seat.z), seat: student.default_seat, state: 'seated', source: 'checkin'};
+  return {x: waitingPoint.x, z: waitingPoint.z, seat: nearestSeat(waitingPoint.x, waitingPoint.z), state: 'waiting', source: 'checkin'};
+}
+
+function isConstraint(error) {
+  const message = String(error?.message || error);
+  return message.includes('UNIQUE') || message.includes('constraint') || message.includes('CONSTRAINT');
+}
+
+async function openSessionRow(db) {
+  return db.prepare('SELECT id, title, status, starts_at, ends_at FROM class_sessions WHERE status = ?').bind('open').first();
+}
+
+function closeStatements(db, sessionId, now) {
+  return [
+    db.prepare("UPDATE class_checkins SET status = 'left', left_at = ? WHERE session_id = ? AND status = 'present'").bind(now, sessionId),
+    db.prepare("UPDATE class_positions SET state = 'left', track_id = NULL, updated_at = ? WHERE session_id = ? AND state != 'left'").bind(now, sessionId),
+    db.prepare("UPDATE class_sessions SET status = 'closed', ends_at = ? WHERE id = ? AND status = 'open'").bind(now, sessionId),
+  ];
+}
+
+async function importStudents(env, payload) {
+  await requireAdmin(env, payload.adminKey);
+  if (!Array.isArray(payload.students) || payload.students.length > 80) throw new RequestError(400, '请提供学员名册。');
+  const seen = new Set();
+  const rows = payload.students.map(student => {
+    const studentNo = readStudentNo(student?.studentNo);
+    if (seen.has(studentNo)) throw new RequestError(400, '名册里有重复学号。');
+    seen.add(studentNo);
+    return {
+      studentNo,
+      displayName: readText(student?.displayName, '显示名', 40),
+      defaultSeat: readDefaultSeat(student?.defaultSeat),
+      botStyle: readBotStyle(student?.botStyle),
+      communityBotId: readCommunityBotId(student?.communityBotId),
+    };
+  });
+  const rotate = payload.rotateTokens === true;
+  const now = Date.now();
+  for (const student of rows) {
+    await env.DB.prepare(
+      'INSERT INTO class_students (id, student_no, display_name, default_seat, bot_style, community_bot_id, created_at) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(student_no) DO UPDATE SET ' +
+      'display_name = excluded.display_name, default_seat = excluded.default_seat, ' +
+      'bot_style = excluded.bot_style, community_bot_id = excluded.community_bot_id'
+    ).bind(crypto.randomUUID(), student.studentNo, student.displayName, student.defaultSeat, student.botStyle, student.communityBotId, now).run();
+    if (rotate) {
+      await env.DB.prepare('UPDATE class_students SET arrive_token_hash = NULL, bound_at = NULL WHERE student_no = ?')
+        .bind(student.studentNo).run();
+    }
+  }
+  const listed = await listStudentRows(env.DB);
+  const wanted = new Set(rows.map(student => student.studentNo));
+  return {upserted: rows.length, students: listed.filter(student => wanted.has(student.student_no)).map(studentPublic)};
+}
+
+async function listStudentRows(db) {
+  const {results} = await db.prepare(
+    'SELECT id, student_no, display_name, default_seat, bound_at FROM class_students ORDER BY student_no'
+  ).all();
+  return results;
+}
+
+async function listStudents(env, payload) {
+  await requireAdmin(env, payload.adminKey);
+  return {students: (await listStudentRows(env.DB)).map(studentPublic)};
+}
+
+async function resetBind(env, payload) {
+  await requireAdmin(env, payload.adminKey);
+  const studentNo = readStudentNo(payload.studentNo);
+  const row = await env.DB.prepare('SELECT id FROM class_students WHERE student_no = ?').bind(studentNo).first();
+  if (!row) throw new RequestError(404, '名册里没有这个学号。');
+  await env.DB.prepare('UPDATE class_students SET arrive_token_hash = NULL, bound_at = NULL WHERE student_no = ?')
+    .bind(studentNo).run();
+  return {reset: true, studentNo};
+}
+
+async function openClassSession(env, payload) {
+  await requireAdmin(env, payload.adminKey);
+  const title = readText(payload.title, '课程名称', 80, {optional:true}) || '本节课';
+  const existing = await openSessionRow(env.DB);
+  if (existing && payload.forceCloseOpen !== true) throw new RequestError(409, '已经有一节课在进行。');
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  const statements = existing ? closeStatements(env.DB, existing.id, now) : [];
+  statements.push(env.DB.prepare(
+    "INSERT INTO class_sessions (id, title, status, starts_at, ends_at, created_at) VALUES (?, ?, 'open', ?, NULL, ?)"
+  ).bind(id, title, now, now));
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (isConstraint(error)) throw new RequestError(409, '已经有一节课在进行。');
+    throw error;
+  }
+  const session = await env.DB.prepare('SELECT id, title, status, starts_at, ends_at FROM class_sessions WHERE id = ?').bind(id).first();
+  return {session: sessionPublic(session), statusCode: 201};
+}
+
+async function closeClassSession(env, payload) {
+  await requireAdmin(env, payload.adminKey);
+  const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId : '';
+  if (!sessionId) throw new RequestError(400, '请指定要结束的课。');
+  const existing = await env.DB.prepare('SELECT id, title, status, starts_at, ends_at FROM class_sessions WHERE id = ?').bind(sessionId).first();
+  if (!existing) throw new RequestError(404, '没有这场课。');
+  if (existing.status !== 'open') throw new RequestError(409, '这场课已经结束。');
+  const now = Date.now();
+  await env.DB.batch(closeStatements(env.DB, sessionId, now));
+  const session = await env.DB.prepare('SELECT id, title, status, starts_at, ends_at FROM class_sessions WHERE id = ?').bind(sessionId).first();
+  return {session: sessionPublic(session)};
+}
+
+async function bindStudent(env, payload) {
+  await requireClassCode(env, payload.classCode);
+  const studentNo = readStudentNo(payload.studentNo);
+  const row = await env.DB.prepare(
+    'SELECT id, student_no, display_name, default_seat, bound_at FROM class_students WHERE student_no = ?'
+  ).bind(studentNo).first();
+  if (!row) throw new RequestError(404, '名册里没有这个学号。');
+  if (row.bound_at != null) throw new RequestError(409, '这个学号已经绑定过。若是本人换设备，请让老师重置绑定。');
+  const arriveToken = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const now = Date.now();
+  const updated = await env.DB.prepare(
+    'UPDATE class_students SET arrive_token_hash = ?, bound_at = ? WHERE id = ? AND arrive_token_hash IS NULL'
+  ).bind(await keyDigest(arriveToken), now, row.id).run();
+  if (updated.meta.changes !== 1) throw new RequestError(409, '这个学号已经绑定过。若是本人换设备，请让老师重置绑定。');
+  return {
+    student: studentPublic({...row, bound_at: now}),
+    arriveToken,
+    arriveUrl: arrivePageUrl(env),
+    statusCode: 201,
+  };
+}
+
+async function studentByToken(db, arriveToken) {
+  if (typeof arriveToken !== 'string' || arriveToken.length < 32 || arriveToken.length > 200) return null;
+  return db.prepare(
+    'SELECT id, student_no, display_name, default_seat, bot_style, community_bot_id FROM class_students WHERE arrive_token_hash = ?'
+  ).bind(await keyDigest(arriveToken)).first();
+}
+
+async function readPresentOccupant(db, sessionId, studentId) {
+  return db.prepare(
+    'SELECT s.id AS student_id, s.student_no, s.display_name, s.bot_style, s.community_bot_id, ' +
+    'p.x, p.z, p.seat, p.state, p.source, p.updated_at ' +
+    'FROM class_students s JOIN class_positions p ON p.student_id = s.id ' +
+    'WHERE p.session_id = ? AND s.id = ?'
+  ).bind(sessionId, studentId).first();
+}
+
+function poseStatement(db, sessionId, studentId, pose, now) {
+  return db.prepare(
+    'INSERT INTO class_positions (session_id, student_id, x, z, seat, state, source, track_id, quality, updated_at) ' +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?) ON CONFLICT(session_id, student_id) DO UPDATE SET " +
+    'x = excluded.x, z = excluded.z, seat = excluded.seat, state = excluded.state, source = excluded.source, ' +
+    'track_id = NULL, quality = NULL, updated_at = excluded.updated_at'
+  ).bind(sessionId, studentId, pose.x, pose.z, pose.seat, pose.state, pose.source, now);
+}
+
+async function arrive(env, payload) {
+  const student = await studentByToken(env.DB, payload.arriveToken);
+  if (!student) throw new RequestError(401, '报到凭证无效。请重新绑定，或让老师重置绑定。');
+  const session = await openSessionRow(env.DB);
+  if (!session) throw new RequestError(409, '本节课还没开始');
+  const now = Date.now();
+  const checkin = await env.DB.prepare(
+    'SELECT id, status FROM class_checkins WHERE session_id = ? AND student_id = ?'
+  ).bind(session.id, student.id).first();
+  const position = await env.DB.prepare(
+    'SELECT x, z, seat, state, source FROM class_positions WHERE session_id = ? AND student_id = ?'
+  ).bind(session.id, student.id).first();
+  const statements = [];
+  if (!checkin) {
+    statements.push(env.DB.prepare(
+      "INSERT INTO class_checkins (id, session_id, student_id, arrived_at, status, left_at) VALUES (?, ?, ?, ?, 'present', NULL)"
+    ).bind(crypto.randomUUID(), session.id, student.id, now));
+  } else {
+    statements.push(env.DB.prepare(
+      "UPDATE class_checkins SET status = 'present', arrived_at = ?, left_at = NULL WHERE id = ?"
+    ).bind(now, checkin.id));
+  }
+  const returned = !position || checkin?.status === 'left' || position.state === 'left';
+  if (returned) {
+    statements.push(poseStatement(env.DB, session.id, student.id, initialPose(student), now));
+  } else if (position.state === 'frozen') {
+    const seat = nearestSeat(position.x, position.z);
+    statements.push(poseStatement(env.DB, session.id, student.id, {
+      x: position.x, z: position.z, seat, state: seat ? 'seated' : 'waiting', source: position.source,
+    }, now));
+  }
+  if (statements.length) await env.DB.batch(statements);
+  const occupant = await readPresentOccupant(env.DB, session.id, student.id);
+  return {session: sessionPublic(session, true), occupant: occupantPublic(occupant)};
+}
+
+async function leave(env, payload) {
+  const student = await studentByToken(env.DB, payload.arriveToken);
+  if (!student) throw new RequestError(401, '报到凭证无效。请重新绑定，或让老师重置绑定。');
+  const session = await openSessionRow(env.DB);
+  if (!session) throw new RequestError(409, '本节课还没开始');
+  const checkin = await env.DB.prepare(
+    'SELECT status FROM class_checkins WHERE session_id = ? AND student_id = ?'
+  ).bind(session.id, student.id).first();
+  if (!checkin) throw new RequestError(404, '你还没有报到。');
+  if (checkin.status === 'present') {
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE class_checkins SET status = 'left', left_at = ? WHERE session_id = ? AND student_id = ?")
+        .bind(now, session.id, student.id),
+      env.DB.prepare("UPDATE class_positions SET state = 'left', track_id = NULL, updated_at = ? WHERE session_id = ? AND student_id = ?")
+        .bind(now, session.id, student.id),
+    ]);
+  }
+  return {left: true, studentNo: student.student_no};
+}
+
+async function currentClassSession(env) {
+  const session = await openSessionRow(env.DB);
+  if (!session) return {session: null, occupants: []};
+  const {results} = await env.DB.prepare(
+    'SELECT s.id AS student_id, s.student_no, s.display_name, s.bot_style, s.community_bot_id, ' +
+    'p.x, p.z, p.seat, p.state, p.source, p.updated_at ' +
+    'FROM class_checkins c JOIN class_students s ON s.id = c.student_id ' +
+    'JOIN class_positions p ON p.session_id = c.session_id AND p.student_id = c.student_id ' +
+    "WHERE c.session_id = ? AND c.status = 'present' ORDER BY s.student_no"
+  ).bind(session.id).all();
+  return {session: sessionPublic(session), occupants: results.map(row => occupantPublic(row, true))};
+}
+
+function readTrack(value) {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'string' || value.length > 80 || /[\x00-\x1f]/.test(value)) return false;
+  return value;
+}
+
+function decidePosition(current, update) {
+  const source = update.source;
+  const trackId = readTrack(update.trackId);
+  if (trackId === false) return {reject: '跟踪编号无效'};
+  let quality = null;
+  if (update.quality != null) {
+    if (typeof update.quality !== 'number' || !Number.isFinite(update.quality) || update.quality < 0 || update.quality > 1) {
+      return {reject: '质量需要在 0 到 1 之间'};
+    }
+    quality = update.quality;
+  }
+  if (current?.state === 'frozen' && !(update.force === true && source === 'manual')) {
+    if (update.state !== 'frozen') return {reject: '该学员已冻结，不能自动改认或解冻'};
+    return {row: {x: current.x, z: current.z, seat: current.seat ?? null, state: 'frozen', source, trackId, quality}};
+  }
+  const x = clampCoordinate(update.x, -6.2, 6.2);
+  const z = clampCoordinate(update.z, -6.3, 7.3);
+  if (x == null || z == null) return {reject: '坐标需要是数字'};
+  return {row: {x, z, seat: nearestSeat(x, z), state: update.state, source, trackId, quality}};
+}
+
+async function applyPositionUpdates(db, session, updates) {
+  if (!Array.isArray(updates) || !updates.length || updates.length > 80) throw new RequestError(400, '请提供位置更新。');
+  const rejected = [];
+  const accepted = [];
+  const now = Date.now();
+  for (const update of updates) {
+    const studentId = typeof update?.studentId === 'string' ? update.studentId : '';
+    if (!studentId) {
+      rejected.push({studentId: null, error: '不能写入匿名位置'});
+      continue;
+    }
+    if (!/^[\w-]{8,64}$/.test(studentId) || !positionStates.has(update?.state) || !positionSources.has(update?.source)) {
+      rejected.push({studentId, error: '位置资料不正确'});
+      continue;
+    }
+    const present = await db.prepare(
+      "SELECT student_id FROM class_checkins WHERE session_id = ? AND student_id = ? AND status = 'present'"
+    ).bind(session.id, studentId).first();
+    if (!present) {
+      rejected.push({studentId, error: '该学员尚未报到'});
+      continue;
+    }
+    const current = await db.prepare(
+      'SELECT x, z, seat, state, source FROM class_positions WHERE session_id = ? AND student_id = ?'
+    ).bind(session.id, studentId).first();
+    const decision = decidePosition(current, update);
+    if (decision.reject) {
+      rejected.push({studentId, error: decision.reject});
+      continue;
+    }
+    accepted.push({studentId, ...decision.row});
+  }
+  if (accepted.length) {
+    await db.batch(accepted.map(row => db.prepare(
+      'INSERT INTO class_positions (session_id, student_id, x, z, seat, state, source, track_id, quality, updated_at) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session_id, student_id) DO UPDATE SET ' +
+      'x = excluded.x, z = excluded.z, seat = excluded.seat, state = excluded.state, source = excluded.source, ' +
+      'track_id = excluded.track_id, quality = excluded.quality, updated_at = excluded.updated_at'
+    ).bind(session.id, row.studentId, row.x, row.z, row.seat, row.state, row.source, row.trackId, row.quality, now)));
+  }
+  return {updated: accepted.length, rejected};
+}
+
+async function requireMatchingOpen(db, sessionId) {
+  if (typeof sessionId !== 'string' || !sessionId) throw new RequestError(400, '请指定本节课。');
+  const session = await openSessionRow(db);
+  if (!session) throw new RequestError(409, '本节课还没开始');
+  if (session.id !== sessionId) throw new RequestError(409, '这不是正在进行的课。');
+  return session;
+}
+
+async function writePositions(env, payload) {
+  await requireTracker(env, payload.trackerKey);
+  const session = await requireMatchingOpen(env.DB, payload.sessionId);
+  return applyPositionUpdates(env.DB, session, payload.updates);
+}
+
+async function manualPosition(env, payload) {
+  await requireAdmin(env, payload.adminKey);
+  const session = await requireMatchingOpen(env.DB, payload.sessionId);
+  const result = await applyPositionUpdates(env.DB, session, [{
+    studentId: payload.studentId,
+    x: payload.x,
+    z: payload.z,
+    state: payload.state,
+    source: 'manual',
+    force: payload.force === true,
+  }]);
+  if (!result.updated) {
+    const error = result.rejected[0]?.error || '没有写入位置';
+    const status = error.includes('尚未报到') ? 404 : error.includes('冻结') ? 409 : 400;
+    throw new RequestError(status, error);
+  }
+  return {occupant: occupantPublic(await readPresentOccupant(env.DB, session.id, payload.studentId), true)};
+}
+
+async function handleClass(request, env, url) {
+  const origin = request.headers.get('Origin');
+  const allowed = origin && origin === env.CABIN_SITE_ORIGIN;
+  const headers = new Headers({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Vary': 'Origin',
+  });
+  if (request.method === 'GET') headers.set('Access-Control-Allow-Origin', '*');
+  else if (allowed) headers.set('Access-Control-Allow-Origin', origin);
+  const reply = (status, data) => new Response(JSON.stringify(data), {status, headers});
+  try {
+    if (request.method === 'OPTIONS') {
+      if (!allowed) return new Response(null, {status: 403, headers});
+      headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      headers.set('Access-Control-Allow-Headers', 'Content-Type');
+      headers.set('Access-Control-Max-Age', '600');
+      return new Response(null, {status: 204, headers});
+    }
+    if (request.method === 'GET' && url.pathname === classPrefix + '/session/current') {
+      return reply(200, await currentClassSession(env));
+    }
+    if (request.method === 'POST') {
+      if (origin && !allowed) throw new RequestError(403, '请从教室页面提交。');
+      const payload = await readClassJson(request);
+      const action = {
+        [classPrefix + '/students']: importStudents,
+        [classPrefix + '/students/list']: listStudents,
+        [classPrefix + '/students/reset-bind']: resetBind,
+        [classPrefix + '/session/open']: openClassSession,
+        [classPrefix + '/session/close']: closeClassSession,
+        [classPrefix + '/bind']: bindStudent,
+        [classPrefix + '/arrive']: arrive,
+        [classPrefix + '/leave']: leave,
+        [classPrefix + '/position']: writePositions,
+        [classPrefix + '/position/manual']: manualPosition,
+      }[url.pathname];
+      if (!action) return reply(404, {error: '没有这个教室请求。'});
+      const result = await action(env, payload);
+      const status = result.statusCode || 200;
+      delete result.statusCode;
+      return reply(status, result);
+    }
+    return reply(404, {error: '没有这个教室请求。'});
+  } catch (error) {
+    if (error instanceof RequestError) return reply(error.status, {error: error.message});
+    console.error('Classroom presence request failed', error?.name);
+    return reply(503, {error: '教室服务暂时连不上，请稍后再试。'});
+  }
+}
+
 export default {
   async fetch(request, env) {
+    const classUrl = new URL(request.url);
+    if (classUrl.pathname === classPrefix || classUrl.pathname.startsWith(classPrefix + '/')) {
+      return handleClass(request, env, classUrl);
+    }
     const {pathname, searchParams} = new URL(request.url);
     const origin = request.headers.get('Origin');
     const allowed = origin && origin === env.CABIN_SITE_ORIGIN;

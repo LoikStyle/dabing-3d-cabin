@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#211a14">
+  <title>我到了 · 且曼教室</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="assets/room.css">
+  <script src="../site-config.js"></script>
+  <script src="assets/arrive.js" defer></script>
+</head>
+<body>
+  <main class="arrive-page">
+    <p class="brand">且曼教室</p>
+    <h1>我到了</h1>
+    <p>这是本班同一条报到链接。第一次填写学号和学期口令，完成绑定；以后每次上课打开它，就表示「我到了」。不需要扫座位码、扫脸，也不需要另装应用。</p>
+    <form id="bind-form" hidden>
+      <label>学号<input id="student-no" name="studentNo" autocomplete="off" maxlength="32" required></label>
+      <label>学期口令<input id="class-code" name="classCode" type="password" autocomplete="off" maxlength="200" required></label>
+      <button id="bind-submit" class="primary" type="submit">绑定并报到</button>
+    </form>
+    <p id="arrive-status" role="status"></p>
+    <div class="arrive-actions">
+      <a class="primary" id="view-room" href="./">查看教室</a>
+      <button class="quiet" id="forget" type="button">解除本机绑定</button>
+    </div>
+  </main>
+</body>
+</html>

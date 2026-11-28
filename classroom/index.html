@@ -7,10 +7,12 @@
   <title>且曼教室 · 大冰的小屋</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="assets/room.css">
+  <script src="../site-config.js"></script>
   <script src="../vendor/three.min.js" defer></script>
   <script src="../bot-shapes.js" defer></script>
   <script src="assets/workshop.js" defer></script>
   <script src="assets/scene.js" defer></script>
+  <script src="assets/presence.js" defer></script>
   <script src="assets/view.js" defer></script>
 </head>
 <body>
@@ -19,12 +21,18 @@
       <header class="room-header">
         <h1 id="room-title" tabindex="-1">且曼教室</h1>
         <div class="room-controls">
+          <p class="lesson-status" id="lesson-status" data-mode="live"><i></i><span id="session-title">还没有开课</span><span id="present-count">本节已到 0 人</span></p>
+          <a class="crumb" href="arrive.html">我到了</a>
           <a class="crumb" id="back" href="../"><span aria-hidden="true">←</span> 回小屋</a>
         </div>
+        <ul id="present-list" aria-label="在场名单"></ul>
       </header>
       <section class="room-frame" aria-label="教室全屋视角">
         <canvas id="room" aria-hidden="true"></canvas>
         <div id="seat-map" role="list" aria-label="教室座位"></div>
+        <div id="occupant-labels" aria-hidden="true"></div>
+        <p class="notice" id="presence-notice" role="status"></p>
+        <div id="sim-panel" hidden></div>
       </section>
     </section>
   </main>
