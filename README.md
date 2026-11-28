@@ -14,8 +14,8 @@
 ## 项目文件
 
 - `index.html`、`main.js` 和场景模块组成民谣小屋。
-- `classroom/` 提供且曼教室的公开 3D 展示。
-- `deployment/worker.mjs` 和 `deployment/drizzle/` 提供投稿接口和数据库结构。
+- `classroom/` 提供且曼教室的公开 3D 展示，以及当堂报到、在场名单和位置模拟器。
+- `deployment/worker.mjs` 和 `deployment/drizzle/` 提供投稿接口、到课接口和数据库结构。到课说明见 [deployment/class-api.md](./deployment/class-api.md)。
 - `大冰的小屋·Bot民谣现场.html` 是可直接双击打开的离线小屋。
 - 材质、照片与物件出处见[小屋取材手记](./小屋取材.md)。[Three.js 许可](./vendor/THREE-LICENSE.txt)随代码提供。
 

@@ -15,6 +15,13 @@
       "when": 1795768018000,
       "tag": "0001_member_ownership",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795862400000,
+      "tag": "0002_class_presence",
+      "breakpoints": true
     }
   ]
 }

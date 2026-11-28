@@ -34,6 +34,14 @@ def bots_endpoint():
     return endpoint
 
 
+def class_endpoint():
+    bots = bots_endpoint()
+    suffix = "/api/community/bots"
+    if not bots:
+        return ""
+    return bots[:-len(suffix)] + "/api/class"
+
+
 def build(output):
     output.mkdir(parents=True, exist_ok=True)
     classroom_version = asset_version(ROOT / "classroom" / "assets" / "room.css")
@@ -65,7 +73,10 @@ def build(output):
     html = html.replace("</head>", '<script src="site-config.js"></script>\n</head>', 1)
     (output / "index.html").write_text(html, encoding="utf-8")
 
-    config = json.dumps({"botsEndpoint": bots_endpoint()})
+    config = json.dumps({
+        "botsEndpoint": bots_endpoint(),
+        "classEndpoint": class_endpoint(),
+    }, ensure_ascii=False)
     (output / "site-config.js").write_text(f"window.CabinPublication = Object.freeze({config});\n", encoding="utf-8")
     copy2(ROOT / "house.css", output / "house.css")
     for filename in upload_assets:
@@ -78,12 +89,15 @@ def build(output):
         (output / filename).write_text(page, encoding="utf-8")
     for directory in ("audio", "textures", "exhibit-images", "classroom"):
         copytree(ROOT / directory, output / directory, dirs_exist_ok=True, ignore=ignore_patterns(".DS_Store"))
-    classroom_index = output / "classroom" / "index.html"
-    classroom_html = classroom_index.read_text(encoding="utf-8")
-    classroom_index.write_text(
-        classroom_html.replace('href="assets/room.css"', f'href="assets/room.css?v={classroom_version}"'),
-        encoding="utf-8",
-    )
+    for name in ("index.html", "arrive.html"):
+        classroom_page = output / "classroom" / name
+        if not classroom_page.exists():
+            continue
+        classroom_html = classroom_page.read_text(encoding="utf-8")
+        classroom_page.write_text(
+            classroom_html.replace('href="assets/room.css"', f'href="assets/room.css?v={classroom_version}"'),
+            encoding="utf-8",
+        )
     copy2(ROOT / "vendor" / "THREE-LICENSE.txt", output / "vendor" / "THREE-LICENSE.txt")
     (output / ".nojekyll").touch()
 
