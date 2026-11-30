@@ -236,7 +236,11 @@ export class ClassroomPresence extends DurableObject {
       }
 
       const status = body.status === 'focused' ? 'focused' : 'online';
+      const focusSec = Number(body.focusSeconds) || 0;
+      const tierOf = (st, sec) => st !== 'focused' ? 0 : (sec >= 1800 ? 3 : sec >= 900 ? 2 : 1);
       const prev = this.macSeats.get(student.seat);
+      const prevTier = prev ? tierOf(prev.status, prev.focusSeconds || 0) : 0;
+      const nextTier = tierOf(status, focusSec);
       this.macSeats.set(student.seat, {
         seat: student.seat,
         studentNo: student.studentNo,
@@ -244,19 +248,21 @@ export class ClassroomPresence extends DurableObject {
         name: student.name,
         status,
         deviceId: devId,
-        focusSeconds: Number(body.focusSeconds) || 0,
+        focusSeconds: focusSec,
         lastSeen: Date.now(),
       });
       await this.scheduleCleanupAlarm();
 
-      const changed = !prev || prev.status !== status || prev.deviceId !== devId;
+      const changed = !prev || prev.status !== status || prev.deviceId !== devId || prevTier !== nextTier;
       let onlineCount = this.macSeats.size;
       if (changed) {
         const eventText = !prev
           ? `${student.studentNo} ${student.name} 开盖入座`
-          : (prev.status !== 'focused' && status === 'focused'
-              ? `🔥 ${student.studentNo} ${student.name} 进入专注状态`
-              : `${student.studentNo} ${student.name} 在线`);
+          : nextTier > prevTier
+            ? (nextTier === 3 ? `👑 ${student.studentNo} ${student.name} 触发至尊神光（30m+）`
+              : nextTier === 2 ? `🔥 ${student.studentNo} ${student.name} 晋级狂热专注（15m+）`
+              : `⚡ ${student.studentNo} ${student.name} 进入专注状态（5m+）`)
+            : `${student.studentNo} ${student.name} 在线`;
         onlineCount = this.broadcast(eventText).onlineCount;
       }
       return jsonResponse({
