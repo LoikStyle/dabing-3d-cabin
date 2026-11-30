@@ -50,6 +50,13 @@
     const x = Number(occupant.x), z = Number(occupant.z);
     return {x:Number.isFinite(x) ? x : 0, z:Number.isFinite(z) ? z : -5.4, rotX:-.28, seated:false};
   }
+  function getFocusTier(row) {
+    if (row.state !== 'focused') return 0;
+    const sec = Number(row.focusSeconds) || 0;
+    if (sec >= 1800) return 3;
+    if (sec >= 900) return 2;
+    return 1;
+  }
   function ensureLabel(row) {
     const root = document.getElementById('occupant-labels');
     if (!root) return;
@@ -58,10 +65,12 @@
       row.label.className = 'occupant-label';
       root.append(row.label);
     }
-    const suffix = row.state === 'focused' ? ' 🔥专注' : row.state === 'uncertain' ? ' 不确定' : row.state === 'frozen' ? ' 已冻结' : '';
+    const tier = getFocusTier(row);
+    const suffix = tier === 3 ? ' 👑至尊' : tier === 2 ? ' 🔥狂热' : tier === 1 ? ' ⚡专注' : row.state === 'uncertain' ? ' 不确定' : row.state === 'frozen' ? ' 已冻结' : '';
     row.label.textContent = row.studentNo + (row.displayName ? ' ' + row.displayName : '') + suffix;
     row.label.dataset.state = row.state || '';
-    row.label.classList.toggle('is-focused', row.state === 'focused');
+    row.label.dataset.tier = tier ? String(tier) : '';
+    row.label.classList.toggle('is-focused', tier > 0);
     row.label.classList.toggle('is-uncertain', row.state === 'uncertain');
     row.label.classList.toggle('is-frozen', row.state === 'frozen');
   }
@@ -112,23 +121,64 @@
           row.halo.material.opacity = .24 * row.energy;
         }
         if (row.focusFx) {
-          row.focusFx.visible = isFocused;
-          if (isFocused) {
+          const tier = isFocused ? getFocusTier(row) : 0;
+          row.focusFx.visible = tier > 0;
+          if (tier > 0) {
             row.focusFx.position.set(row.x, row.y - .18, row.z);
-            const pulse = .5 + .5 * Math.sin(tSec * 3.6 + (row.seat || 0));
-            row.focusAura.scale.setScalar(1 + pulse * .16);
-            row.focusAura.material.opacity = .42 + pulse * .32;
-            const rip = (tSec * .75 + ((row.seat || 0) * .17)) % 1;
-            row.focusRipple.scale.setScalar(.85 + rip * .95);
-            row.focusRipple.material.opacity = (1 - rip) * .55;
+            const seed = row.seat || 0;
+            const pulse = .5 + .5 * Math.sin(tSec * (3.2 + tier * 1.1) + seed);
+            const cMain = tier === 3 ? 0xe879f9 : (tier === 2 ? 0xfacc15 : 0x2dd4bf);
+            const cSub = tier === 3 ? 0xfef08a : (tier === 2 ? 0xf97316 : 0xa7f3d0);
+            row.focusAura.material.color.setHex(cMain);
+            row.focusAura.scale.setScalar((tier === 3 ? 1.32 : tier === 2 ? 1.15 : 1.0) + pulse * (.14 + tier * .05));
+            row.focusAura.rotation.z = tSec * (1.2 + tier * .8);
+            row.focusAura.material.opacity = .48 + pulse * .38;
+
+            const rip = (tSec * (.65 + tier * .25) + seed * .17) % 1;
+            row.focusRipple.material.color.setHex(cSub);
+            row.focusRipple.scale.setScalar(.85 + rip * (.95 + tier * .35));
+            row.focusRipple.material.opacity = (1 - rip) * (.45 + tier * .15);
+
+            row.focusOuterRing.visible = tier >= 2;
+            if (tier >= 2) {
+              row.focusOuterRing.material.color.setHex(tier === 3 ? 0xfacc15 : 0xfb923c);
+              row.focusOuterRing.rotation.z = -tSec * (1.6 + tier * .7);
+              row.focusOuterRing.scale.setScalar((tier === 3 ? 1.25 : 1.0) + Math.sin(tSec * 4.5 + seed) * .08);
+              row.focusOuterRing.material.opacity = .52 + pulse * .34;
+            }
+
+            row.focusBeam.visible = tier >= 2;
+            if (tier >= 2) {
+              row.focusBeam.material.color.setHex(tier === 3 ? 0xc026d3 : 0xf59e0b);
+              row.focusBeam.scale.set(tier === 3 ? 1.15 : .82, tier === 3 ? 1.45 : .78, tier === 3 ? 1.15 : .82);
+              row.focusBeam.position.y = tier === 3 ? .95 : .52;
+              row.focusBeam.material.opacity = (tier === 3 ? .20 : .12) + pulse * (tier === 3 ? .12 : .06);
+            }
+
+            row.focusOrbit1.visible = tier >= 2;
+            row.focusOrbit2.visible = tier >= 3;
+            if (tier >= 2) {
+              row.focusOrbit1.material.color.setHex(tier === 3 ? 0xfde047 : 0xfbbf24);
+              row.focusOrbit1.position.y = .34;
+              row.focusOrbit1.rotation.set(Math.PI * .36, tSec * (2.2 + tier * .8), tSec * 1.1);
+            }
+            if (tier >= 3) {
+              row.focusOrbit2.position.y = .38;
+              row.focusOrbit2.rotation.set(-Math.PI * .34, -tSec * 2.9, -tSec * 1.4);
+            }
+
+            const activeSparks = tier === 3 ? 12 : (tier === 2 ? 8 : 5);
             row.focusSparks.forEach((sp, idx) => {
-              const p = (tSec * .55 + idx * .2 + (row.seat || 0) * .13) % 1;
-              const ang = tSec * 1.9 + idx * (Math.PI * 2 / 5);
-              const rad = .32 + Math.sin(p * Math.PI) * .12;
-              sp.position.set(Math.cos(ang) * rad, .08 + p * .78, Math.sin(ang) * rad);
-              const sc = Math.sin(p * Math.PI) * 1.15;
+              sp.visible = idx < activeSparks;
+              if (!sp.visible) return;
+              sp.material.color.setHex(tier === 3 ? (idx % 2 ? 0xfef08a : 0xf0abfc) : (tier === 2 ? (idx % 2 ? 0xfde047 : 0xf97316) : 0x5eead4));
+              const p = (tSec * (.5 + tier * .22) + idx / activeSparks + seed * .13) % 1;
+              const ang = tSec * (1.8 + tier * .85) + idx * (Math.PI * 2 / activeSparks);
+              const rad = (.30 + tier * .06) + Math.sin(p * Math.PI) * (.10 + tier * .04);
+              sp.position.set(Math.cos(ang) * rad, .08 + p * (.75 + tier * .32), Math.sin(ang) * rad);
+              const sc = Math.sin(p * Math.PI) * (.95 + tier * .28);
               sp.scale.setScalar(Math.max(.01, sc));
-              sp.rotation.y = tSec * 3 + idx;
+              sp.rotation.y = tSec * 4 + idx;
             });
           }
         }
@@ -144,6 +194,7 @@
     row.studentNo = String(occupant.studentNo ?? '');
     row.displayName = String(occupant.displayName ?? '');
     row.state = occupant.state || 'waiting';
+    row.focusSeconds = Number(occupant.focusSeconds) || 0;
     row.seat = Number.isInteger(occupant.seat) ? occupant.seat : null;
     if (!fresh && (row.state === 'uncertain' || row.state === 'frozen')) {
       row.targetX = row.x; row.targetZ = row.z; row.targetRotX = row.rotX;
@@ -191,12 +242,14 @@
   function setOccupantPose(studentId, pose) {
     const row = tracked.get(studentId);
     if (!row || !pose) return;
-    if (row.state === pose.state && row.seat === pose.seat &&
+    const nextSec = Object.hasOwn(pose, 'focusSeconds') ? (Number(pose.focusSeconds) || 0) : (row.focusSeconds || 0);
+    if (row.state === pose.state && row.seat === pose.seat && row.focusSeconds === nextSec &&
         Math.hypot(row.targetX - pose.x, row.targetZ - ((pose.state === 'seated' || pose.state === 'focused') ? pose.z - .07 : pose.z)) < .001) return;
     remember(row, {
       studentNo:row.studentNo, displayName:row.displayName,
       x:pose.x ?? row.targetX, z:pose.z ?? row.targetZ,
       state:pose.state ?? row.state,
+      focusSeconds:nextSec,
       seat:Object.hasOwn(pose, 'seat') ? pose.seat : row.seat,
     }, false);
     viewKick();
@@ -516,7 +569,7 @@
 
     const botBounds=new T.Box3();
     const cushionTop=cushionY+cushionThickness/2;
-    for (const {x,z} of seatPositions) seatAnchors.push(new T.Vector3(x,.81,z+.22));
+    for (const {x,z} of seatPositions) seatAnchors.push(new T.Vector3(x,.34,z+.38));
     if (!live) {
       for (const [i,{x,z}] of seatPositions.entries()) {
         const bot = new T.Group();
@@ -547,14 +600,17 @@
     }
     function applyLook(row) {
       const faded = row.state === 'uncertain' || row.state === 'frozen';
-      const focused = row.state === 'focused';
+      const tier = getFocusTier(row);
       const color = row.baseColor.clone();
       if (row.state === 'frozen') color.lerp(new T.Color('#9a938a'), .65);
-      else if (focused) color.lerp(new T.Color('#ffe89a'), .22);
+      else if (tier === 3) color.lerp(new T.Color('#f5d0fe'), .32);
+      else if (tier === 2) color.lerp(new T.Color('#fde68a'), .26);
+      else if (tier === 1) color.lerp(new T.Color('#99f6e4'), .18);
       row.shell.material.opacity = faded ? .45 : 1;
       row.shell.material.color.copy(color);
-      row.shell.material.emissive.copy(focused ? new T.Color('#fbbf24') : color);
-      row.shell.material.emissiveIntensity = row.state === 'frozen' ? .08 : (focused ? .42 : .22);
+      const emColor = tier === 3 ? new T.Color('#d946ef') : (tier === 2 ? new T.Color('#fbbf24') : (tier === 1 ? new T.Color('#2dd4bf') : color));
+      row.shell.material.emissive.copy(emColor);
+      row.shell.material.emissiveIntensity = row.state === 'frozen' ? .08 : (tier === 3 ? .72 : tier === 2 ? .52 : tier === 1 ? .36 : .22);
       row.shell.material.depthWrite = !faded;
       for (const eye of row.eyes) {
         eye.material.opacity = faded ? .45 : 1;
@@ -599,28 +655,38 @@
           const halo = new T.Mesh(new T.RingGeometry(.28,.34,32),new T.MeshBasicMaterial({color:row.tint,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide}));
           halo.rotation.x=-Math.PI/2; halo.visible=false; plinth.add(halo); row.halo=halo;
           const focusFx = new T.Group();
-          const focusAura = new T.Mesh(new T.RingGeometry(.27,.40,32),new T.MeshBasicMaterial({color:'#facc15',transparent:true,opacity:.6,depthWrite:false,side:T.DoubleSide}));
+          const focusAura = new T.Mesh(new T.RingGeometry(.27,.42,32),new T.MeshBasicMaterial({color:'#2dd4bf',transparent:true,opacity:.6,depthWrite:false,side:T.DoubleSide}));
           focusAura.rotation.x = -Math.PI/2;
+          const focusOuterRing = new T.Mesh(new T.RingGeometry(.46,.54,6),new T.MeshBasicMaterial({color:'#facc15',transparent:true,opacity:.65,depthWrite:false,side:T.DoubleSide}));
+          focusOuterRing.rotation.x = -Math.PI/2;
+          focusOuterRing.visible = false;
           const focusRipple = new T.Mesh(new T.RingGeometry(.28,.33,32),new T.MeshBasicMaterial({color:'#fef08a',transparent:true,opacity:.5,depthWrite:false,side:T.DoubleSide}));
           focusRipple.rotation.x = -Math.PI/2;
-          focusFx.add(focusAura, focusRipple);
-          const sparkGeo = new T.OctahedronGeometry(.042, 0);
-          const sparkMat = new T.MeshBasicMaterial({color:'#fde047',transparent:true,opacity:.92});
-          const focusSparks = Array.from({length:5}, () => {
-            const m = new T.Mesh(sparkGeo, sparkMat);
+          const focusBeam = new T.Mesh(new T.CylinderGeometry(.32,.46,1.35,20,1,true),new T.MeshBasicMaterial({color:'#c026d3',transparent:true,opacity:.2,depthWrite:false,side:T.DoubleSide}));
+          focusBeam.visible = false;
+          const focusOrbit1 = new T.Mesh(new T.TorusGeometry(.42,.022,8,32),new T.MeshBasicMaterial({color:'#fde047',transparent:true,opacity:.88,depthWrite:false}));
+          focusOrbit1.visible = false;
+          const focusOrbit2 = new T.Mesh(new T.TorusGeometry(.48,.020,8,32),new T.MeshBasicMaterial({color:'#e879f9',transparent:true,opacity:.85,depthWrite:false}));
+          focusOrbit2.visible = false;
+          focusFx.add(focusAura, focusOuterRing, focusRipple, focusBeam, focusOrbit1, focusOrbit2);
+          const sparkGeo = new T.OctahedronGeometry(.044, 0);
+          const focusSparks = Array.from({length:12}, () => {
+            const m = new T.Mesh(sparkGeo, new T.MeshBasicMaterial({color:'#fde047',transparent:true,opacity:.94}));
             focusFx.add(m);
             return m;
           });
           focusFx.visible = false;
           plinth.add(focusFx);
-          row.focusFx = focusFx; row.focusAura = focusAura; row.focusRipple = focusRipple; row.focusSparks = focusSparks;
+          row.focusFx = focusFx; row.focusAura = focusAura; row.focusOuterRing = focusOuterRing;
+          row.focusRipple = focusRipple; row.focusBeam = focusBeam;
+          row.focusOrbit1 = focusOrbit1; row.focusOrbit2 = focusOrbit2; row.focusSparks = focusSparks;
           row.dispose = () => {
             built.dispose();
             halo.removeFromParent(); halo.geometry.dispose(); halo.material.dispose();
             focusFx.removeFromParent();
-            focusAura.geometry.dispose(); focusAura.material.dispose();
-            focusRipple.geometry.dispose(); focusRipple.material.dispose();
-            sparkGeo.dispose(); sparkMat.dispose();
+            [focusAura, focusOuterRing, focusRipple, focusBeam, focusOrbit1, focusOrbit2].forEach(mesh => { mesh.geometry.dispose(); mesh.material.dispose(); });
+            sparkGeo.dispose();
+            focusSparks.forEach(m => m.material.dispose());
           };
           row.builtStyle = row.styleKey;
           plinth.add(row.object);
@@ -632,7 +698,8 @@
           row.y = row.targetY;
           row.snapY = false;
         }
-        if(row.lookState !== row.state || row.lookStyle !== row.styleKey){applyLook(row);row.lookState=row.state;row.lookStyle=row.styleKey;}
+        const curTier = getFocusTier(row);
+        if(row.lookState !== row.state || row.lookStyle !== row.styleKey || row.lookTier !== curTier){applyLook(row);row.lookState=row.state;row.lookStyle=row.styleKey;row.lookTier=curTier;}
         row.object.position.set(row.x, row.y, row.z);
         row.object.rotation.set(row.rotX, row.yaw, 0, 'YXZ');
       }
@@ -676,8 +743,8 @@
       }
       if (live) {
         placeLabels(row => {
-          // Project the body, then let CSS lift the tag. A high world-space anchor slides toward the front.
-          projected.set(row.x, row.y + .18, row.z).project(camera);
+          // Lift label cleanly above the Bot's head & toward the desk so the chair seat number stays uncovered.
+          projected.set(row.x, row.y + .76, row.z - .22).project(camera);
           if (projected.z > 1) return null;
           return {x:(1+projected.x)*50, y:(1-projected.y)*50};
         });

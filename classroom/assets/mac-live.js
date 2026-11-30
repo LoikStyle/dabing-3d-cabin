@@ -82,6 +82,7 @@
         seat:isSeated?a.seat:null,
         x:a.x,
         z:a.z,
+        focusSeconds:a.focusSeconds||0,
         state:a.mode==='focused'?'focused':(isSeated?'seated':'walking')
       });
     }
@@ -107,14 +108,14 @@
         else{a.x+=dx/d*remain;a.z+=dz/d*remain;remain=0;}
       }
       if(a.queue.length){
-        room.setOccupantPose('mac-'+no,{x:a.x,z:a.z,state:'walking',seat:null});
+        room.setOccupantPose('mac-'+no,{x:a.x,z:a.z,state:'walking',seat:null,focusSeconds:0});
         anyMoving=true;
       }else{
         if(a.mode==='entering'){
           a.mode=a.pendingFocused?'focused':'seated';
           const s=seatByNo.get(no);
           if(s){a.x=s.x;a.z=s.z;}
-          room.setOccupantPose('mac-'+no,{x:a.x,z:a.z,state:a.mode==='focused'?'focused':'seated',seat:a.seat});
+          room.setOccupantPose('mac-'+no,{x:a.x,z:a.z,state:a.mode==='focused'?'focused':'seated',seat:a.seat,focusSeconds:a.focusSeconds||0});
         }else if(a.mode==='leaving'){
           actors.delete(no);
           needResync=true;
@@ -135,10 +136,13 @@
     const s=seatByNo.get(no);
     if(!s)return;
     const isFocused=item.status==='focused';
+    const focusSec=Number(item.focusSeconds)||(isFocused?300:0);
     const existing=actors.get(no);
     if(existing){
       existing.displayName=item.name||'';
       existing.pendingFocused=isFocused;
+      const prevSec=existing.focusSeconds||0;
+      existing.focusSeconds=focusSec;
       if(existing.mode==='leaving'){
         const curNode=nearestNode(existing.x,existing.z);
         const seatNode=nearestNode(s.x,s.z);
@@ -147,22 +151,22 @@
         ensureAnim();
       }else if(existing.mode==='seated'||existing.mode==='focused'){
         const nextMode=isFocused?'focused':'seated';
-        if(existing.mode!==nextMode){
+        if(existing.mode!==nextMode||prevSec!==focusSec){
           existing.mode=nextMode;
-          room.setOccupantPose('mac-'+no,{x:s.x,z:s.z,state:isFocused?'focused':'seated',seat:s.seat});
+          room.setOccupantPose('mac-'+no,{x:s.x,z:s.z,state:isFocused?'focused':'seated',seat:s.seat,focusSeconds:focusSec});
         }
       }
       return;
     }
     if(instant){
-      actors.set(no,{studentNo:no,displayName:item.name||'',seat:s.seat,x:s.x,z:s.z,mode:isFocused?'focused':'seated',pendingFocused:isFocused,queue:[]});
+      actors.set(no,{studentNo:no,displayName:item.name||'',seat:s.seat,x:s.x,z:s.z,mode:isFocused?'focused':'seated',pendingFocused:isFocused,focusSeconds:focusSec,queue:[]});
       syncSceneRoster();
       return;
     }
     const seatNode=nearestNode(s.x,s.z);
     const path=shortestPath(DOOR_NODE,seatNode).map(n=>({x:n.x,z:n.z}));
     path.push({x:s.x,z:s.z});
-    actors.set(no,{studentNo:no,displayName:item.name||'',seat:s.seat,x:DOOR.x,z:DOOR.z,mode:'entering',pendingFocused:isFocused,queue:path});
+    actors.set(no,{studentNo:no,displayName:item.name||'',seat:s.seat,x:DOOR.x,z:DOOR.z,mode:'entering',pendingFocused:isFocused,focusSeconds:focusSec,queue:path});
     syncSceneRoster();
     ensureAnim();
   }
@@ -295,9 +299,14 @@
     demoTimer=setInterval(()=>{
       const no=demoSeats[step%demoSeats.length];
       if(step<demoSeats.length){
-        const focused=step%2===0;
-        bringOnline({seat:no,name:seatByNo.get(no).name,status:focused?'focused':'online'},false);
-        pushLog((focused?'🔥 ':'🟢 ')+who(no)+(focused?' 专注入座（演示）':' 开盖入座（演示）'));
+        const demoProfile=[
+          {status:'online',sec:0,tag:'🟢',desc:' 开盖入座（演示）'},
+          {status:'focused',sec:420,tag:'⚡',desc:' 1档专注·7分钟（演示）'},
+          {status:'focused',sec:1200,tag:'🔥',desc:' 2档狂热·20分钟（演示）'},
+          {status:'focused',sec:2400,tag:'👑',desc:' 3档至尊神光·40分钟（演示）'}
+        ][step%4];
+        bringOnline({seat:no,name:seatByNo.get(no).name,status:demoProfile.status,focusSeconds:demoProfile.sec},false);
+        pushLog(demoProfile.tag+' '+who(no)+demoProfile.desc);
       }else{
         sendOffline(no);
         pushLog('⚪ '+who(no)+' 合盖离场（演示）');
