@@ -1,6 +1,18 @@
-# 3D 大冰的小屋
+# 3D 大冰的小屋 · 且曼教室实时在线大屏
 
-[打开小屋](https://ayang0097.github.io/dabing-3d-cabin/) · [上传 BOT](https://ayang0097.github.io/dabing-3d-cabin/upload.html) · [我的 BOT](https://ayang0097.github.io/dabing-3d-cabin/upload.html?mode=edit) · [屋主管理](https://ayang0097.github.io/dabing-3d-cabin/manage-upload.html)
+[打开且曼教室大屏](https://loikstyle.github.io/dabing-3d-cabin/classroom/) · [下载 M 芯片 Mac 客户端 (.dmg)](https://github.com/LoikStyle/dabing-3d-cabin/releases/download/mac-latest/QiemanSeat-AppleSilicon.dmg) · [开源交接与二次开发文档](./HANDOVER.md) · [MIT 协议](./LICENSE)
+
+## 且曼教室 8 人模拟预览（开盖入座 · 三档专注特效 · 合盖离场）
+
+![且曼教室 8 人模拟预览](./docs/classroom-demo.gif)
+
+> 零自建服务器架构：**GitHub Pages（3D 大屏） + GitHub Releases（M 芯片 `.dmg` 自动编译分发） + Cloudflare Workers 免费版（设备码鉴权 & WebSocket 实时同步）**。支持 5 分钟（⚡专注）/ 15 分钟（🔥狂热）/ 30 分钟以上（👑至尊神光）三档动态特效，以及同一设备码换机自动顶掉旧设备。
+
+---
+
+## 大冰的小屋（原民谣现场）
+
+[打开小屋](https://loikstyle.github.io/dabing-3d-cabin/) · [上传 BOT](https://loikstyle.github.io/dabing-3d-cabin/upload.html) · [我的 BOT](https://loikstyle.github.io/dabing-3d-cabin/upload.html?mode=edit) · [屋主管理](https://loikstyle.github.io/dabing-3d-cabin/manage-upload.html)
 
 推门进屋，找一个位置听歌，读各地小屋的物件故事，或从树洞走进且曼教室。点开 BOT 名片即可复制到 Grok。带有分享模板的 BOT 会打开对应模板，其他 BOT 提供可复制的创建指令。
 

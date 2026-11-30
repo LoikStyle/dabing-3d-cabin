@@ -4,6 +4,8 @@
 
 开源协议：**MIT License**（见仓库根目录 `LICENSE`），可直接 Fork 并在自己账号下独立部署和继续开发。
 
+![且曼教室 8 人模拟预览](./docs/classroom-demo.gif)
+
 ---
 
 ## 1. 整体架构与数据流
