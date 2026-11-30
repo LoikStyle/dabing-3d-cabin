@@ -51,34 +51,44 @@
   }
 
   function beamArtwork(ctx,width,height) {
-    // Crisp, upright, high-contrast welcome banner readable from overhead camera.
-    const bg=ctx.createLinearGradient(0,0,0,height);
-    bg.addColorStop(0,'#fdf7ec');bg.addColorStop(1,'#f3e3c6');
-    ctx.fillStyle=bg;ctx.fillRect(0,0,width,height);
-    ctx.strokeStyle='#8c6239';ctx.lineWidth=6;
-    ctx.strokeRect(14,12,width-28,height-24);
-    ctx.strokeStyle='#c99f6855';ctx.lineWidth=2;
-    ctx.strokeRect(24,22,width-48,height-44);
-
+    const rng=seededRandom(46);
+    ctx.strokeStyle='#4936291d';ctx.lineWidth=2;
+    for(let i=0;i<380;i++){
+      const x=rng()*width,y=rng()*height;
+      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+2+rng()*19,y+.8);ctx.stroke();
+    }
+    ctx.save();ctx.translate(130,34);ctx.rotate(-.028);
+    ctx.shadowColor='#4a2d2050';ctx.shadowBlur=7;ctx.shadowOffsetY=4;
+    ctx.fillStyle='#e8d7b4';ctx.beginPath();ctx.moveTo(-11,6);
+    for(let x=0;x<=405;x+=15)ctx.lineTo(x,3+rng()*9);
+    ctx.lineTo(410,187);
+    for(let x=407;x>=0;x-=15)ctx.lineTo(x,184-rng()*10);
+    ctx.closePath();ctx.fill();ctx.shadowColor='transparent';
+    ctx.fillStyle='#928d7c83';ctx.fillRect(-16,15,52,20);ctx.fillRect(366,166,58,18);
+    ctx.fillStyle='#593a2a';ctx.font='italic 27px Georgia';ctx.fillText('C        Am        F        G',52,47);
+    stave(ctx,29,66,342,11,2);
+    ctx.font='italic 22px "Kaiti SC","Songti SC",serif';ctx.fillText('改 · 把晚风写进歌里',100,151);
+    ctx.restore();
     const chunks=[
-      {value:'热烈欢迎 ',ink:'#3b2314',font:'800 84px "PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif'},
-      {value:'大冰的小屋',ink:'#174978',font:'900 94px "PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif'},
-      {value:' 团队',ink:'#3b2314',font:'800 84px "PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif'}
+      {value:'热烈欢迎',ink:'#3c2519',font:'bold 56px "Kaiti SC","STKaiti","Songti SC",serif'},
+      {value:' 大冰的小屋 ',ink:'#243d54',font:'bold 70px "Kaiti SC","STKaiti","Songti SC",serif'},
+      {value:'团队',ink:'#3c2519',font:'bold 56px "Kaiti SC","STKaiti","Songti SC",serif'}
     ];
     const widthOf=entry=>{ctx.font=entry.font;return ctx.measureText(entry.value).width;};
-    let x=width/2-chunks.reduce((sum,item)=>sum+widthOf(item),0)/2;
+    let x=width*.504-chunks.reduce((sum,item)=>sum+widthOf(item),0)/2;
     ctx.textBaseline='alphabetic';
-    ctx.shadowColor='#ffffffaa';ctx.shadowBlur=0;ctx.shadowOffsetY=2;
     for(const part of chunks){
-      ctx.font=part.font;ctx.fillStyle=part.ink;ctx.fillText(part.value,x,126);
+      ctx.font=part.font;ctx.fillStyle=part.ink;ctx.fillText(part.value,x,109);
       x+=ctx.measureText(part.value).width;
     }
-    ctx.fillStyle='#5a3822';
-    ctx.font='700 62px "PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif';
-    ctx.textAlign='center';
-    ctx.fillText('来到且曼学院学习交流！',width/2,216);
-    ctx.textAlign='start';
-    ctx.shadowOffsetY=0;
+    ctx.fillStyle='#463024';
+    ctx.font='bold 45px "Kaiti SC","STKaiti","Songti SC",serif';
+    ctx.textAlign='center';ctx.fillText('来到且曼学院学习交流！',width*.504,184);ctx.textAlign='start';
+    chordDiagram(ctx,1430,91,'C',[[1,4],[2,2],[3,1]]);
+    chordDiagram(ctx,1531,91,'Am',[[1,4],[2,2],[2,3]]);
+    chordDiagram(ctx,1632,91,'G',[[2,1],[3,0],[3,5]]);
+    ctx.strokeStyle='#a14d35';ctx.lineWidth=3;
+    ctx.beginPath();ctx.ellipse(1664,174,49,9,-.11,0,Math.PI*2);ctx.stroke();
   }
 
   function cityAtNight(ctx,width,height) {
@@ -145,16 +155,13 @@
     box(width,.078,.09,0,.045,front+.175,darkWood,walls);
     box(width-.37,.044,.214,0,wallHeight+.022,front+.065,darkWood,walls);
 
-    // Keep the welcome lettering upright, crisp, and tilted slightly toward the overhead camera.
-    const bannerWidth=Math.min(width-.9, 10.8), bannerY=2.84, bannerZ=front+.24;
-    const bannerGroup=new T.Group();
-    bannerGroup.position.set(0,bannerY,bannerZ);
-    bannerGroup.rotation.x=.22;
-    walls.add(bannerGroup);
-    box(bannerWidth+.12,.82,.07,0,0,0,darkWood,bannerGroup);
-    plane(bannerWidth,.74,0,0,.04,new T.MeshBasicMaterial({
-      map:canvasMap(2400,260,beamArtwork),toneMapped:false
-    }),bannerGroup);
+    // Keep the welcome lettering visible above the teaching equipment in the open room.
+    const bannerWidth=width-.73, bannerY=2.88, bannerZ=front+.175;
+    box(bannerWidth+.064,.54,.066,0,bannerY,bannerZ,darkWood,walls);
+    box(bannerWidth,.496,.022,0,bannerY,bannerZ+.033,beamFinish,walls);
+    plane(bannerWidth-.045,.476,0,bannerY,bannerZ+.045,standard(0xffffff,{
+      map:canvasMap(1800,240,beamArtwork),transparent:true,roughness:.9,depthWrite:false
+    }),walls);
 
     box(.18,2.29,1.18,wallX-.045,1.145,doorZ,darkWood,walls);
     box(.076,2.15,1.04,wallX-.154,1.08,doorZ,oak,walls);
