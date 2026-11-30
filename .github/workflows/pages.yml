@@ -22,6 +22,7 @@ jobs:
       - name: Build public cabin
         env:
           CABIN_BOT_API: ${{ vars.CABIN_BOT_API }}
+          QIEMAN_MAC_API: ${{ vars.QIEMAN_MAC_API }}
         run: python3 deployment/build_pages.py
       - uses: actions/upload-pages-artifact@v3
         with:

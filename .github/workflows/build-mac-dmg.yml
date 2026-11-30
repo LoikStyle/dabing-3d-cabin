@@ -1,0 +1,87 @@
+name: Build Mac DMG Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mac-client/QiemanSeat.swift'
+      - '.github/workflows/build-mac-dmg.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-dmg:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure server endpoint and compile arm64 app
+        env:
+          QIEMAN_MAC_API: ${{ vars.QIEMAN_MAC_API }}
+        run: |
+          set -euo pipefail
+          API_URL="${QIEMAN_MAC_API:-https://qieman-classroom-presence.loikstyle.workers.dev}"
+          API_URL="${API_URL%/}"
+          mkdir -p build/QiemanSeat.app/Contents/MacOS build/QiemanSeat.app/Contents/Resources
+          sed "s|__QIEMAN_API_BASE__|${API_URL}|g" mac-client/QiemanSeat.swift > build/QiemanSeat.swift
+
+          swiftc -target arm64-apple-macos12.0 -O \
+            -framework Cocoa \
+            build/QiemanSeat.swift \
+            -o build/QiemanSeat.app/Contents/MacOS/QiemanSeat
+
+          cat > build/QiemanSeat.app/Contents/Info.plist << 'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>且曼教室在线</string>
+            <key>CFBundleDisplayName</key>
+            <string>且曼教室在线</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.qieman.seat</string>
+            <key>CFBundleVersion</key>
+            <string>2.0.0</string>
+            <key>CFBundleShortVersionString</key>
+            <string>2.0.0</string>
+            <key>CFBundleExecutable</key>
+            <string>QiemanSeat</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+            <key>LSUIElement</key>
+            <true/>
+            <key>NSAppTransportSecurity</key>
+            <dict>
+              <key>NSAllowsArbitraryLoads</key>
+              <true/>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+          APP_DIR="build/且曼教室在线.app"
+          mv build/QiemanSeat.app "$APP_DIR"
+          codesign --force --deep --sign - "$APP_DIR" || true
+          xattr -cr "$APP_DIR" || true
+
+          mkdir -p build/dmg_stage
+          cp -R "$APP_DIR" build/dmg_stage/
+          ln -s /Applications build/dmg_stage/Applications
+          hdiutil create -volname "且曼教室在线" -srcfolder build/dmg_stage -ov -format UDZO "build/QiemanSeat-AppleSilicon.dmg"
+
+      - name: Publish DMG to GitHub Release (latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view mac-latest >/dev/null 2>&1; then
+            gh release upload mac-latest build/QiemanSeat-AppleSilicon.dmg --clobber
+          else
+            gh release create mac-latest build/QiemanSeat-AppleSilicon.dmg \
+              --title "且曼教室在线 · M 芯片 Mac 客户端" \
+              --notes "下载 QiemanSeat-AppleSilicon.dmg，拖入应用程序，输入个人设备码（如 QM01-XXXX）即可上线。"
+          fi

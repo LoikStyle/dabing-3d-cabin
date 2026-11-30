@@ -4,15 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#211a14">
-  <title>且曼教室 · 大冰的小屋</title>
+  <title>且曼教室 · Mac 实时在线大屏</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="assets/room.css">
+  <link rel="stylesheet" href="assets/ble-live.css">
   <script src="../site-config.js"></script>
   <script src="../vendor/three.min.js" defer></script>
   <script src="../bot-shapes.js" defer></script>
   <script src="assets/workshop.js" defer></script>
+  <script src="assets/roster-data.js" defer></script>
+  <script src="assets/roster-core.js" defer></script>
   <script src="assets/scene.js" defer></script>
-  <script src="assets/presence.js" defer></script>
   <script src="assets/view.js" defer></script>
 </head>
 <body>
@@ -21,11 +23,9 @@
       <header class="room-header">
         <h1 id="room-title" tabindex="-1">且曼教室</h1>
         <div class="room-controls">
-          <p class="lesson-status" id="lesson-status" data-mode="live"><i></i><span id="session-title">还没有开课</span><span id="present-count">本节已到 0 人</span></p>
-          <a class="crumb" href="arrive.html">我到了</a>
-          <a class="crumb" id="back" href="../"><span aria-hidden="true">←</span> 回小屋</a>
+          <p class="lesson-status" id="lesson-status" data-mode="live"><i></i><span id="session-title">开盖自动入座 · 合盖自动离场</span><span id="present-count">0 / 38 人在线</span></p>
         </div>
-        <ul id="present-list" aria-label="在场名单"></ul>
+        <ul class="present-list" id="present-list" aria-label="在场名单"></ul>
       </header>
       <section class="room-frame" aria-label="教室全屋视角">
         <canvas id="room" aria-hidden="true"></canvas>

@@ -1,47 +1,60 @@
 (() => {
   const room = window.BotRoomScene;
-  const sim = new URLSearchParams(location.search).get('sim') === '1';
-  if (sim) document.body.classList.add('sim-mode');
+  const plan = room.seatPlan;
   const seatMap = document.getElementById('seat-map');
-  const labels = Array.from({length:room.seatCount}, (_, index) => {
-    const number = String(index + 1).padStart(2, '0');
+  const labels = plan.seats.map(info => {
     const label = document.createElement('span');
-    label.className = 'seat';
-    label.dataset.seat = String(index + 1);
+    label.className = 'seat seat-' + info.role;
+    label.dataset.seat = String(info.seat);
+    label.dataset.role = info.role;
+    label.dataset.group = String(info.group);
     label.setAttribute('role', 'listitem');
-    label.setAttribute('aria-label', number + ' 号座位');
-    label.textContent = number;
+    if (info.role === 'student') {
+      label.textContent = info.studentNo || '··';
+      label.title = info.groupLabel + ' · ' + (info.studentNo ? info.studentNo + ' ' + info.name : '未录入');
+      label.setAttribute('aria-label', label.title);
+    } else if (info.role === 'assistant') {
+      label.textContent = '助教';
+      label.title = info.groupLabel + ' · 助教';
+      label.setAttribute('aria-label', label.title);
+    } else {
+      label.textContent = '🐕';
+      label.title = info.groupLabel + ' · 导盲犬位';
+      label.setAttribute('aria-label', label.title);
+    }
     seatMap.append(label);
     return label;
   });
-  room.makeClassroom(document.getElementById('room'), (number, x, y) => {
-    const label = labels[number - 1];
+  // One small tag per group, above its front pair of seats.
+  const groupTags = new Map();
+  for (const info of plan.seats) {
+    if (groupTags.has(info.group)) continue;
+    const tag = document.createElement('span');
+    tag.className = 'group-tag';
+    tag.textContent = info.groupLabel;
+    tag.setAttribute('aria-hidden', 'true');
+    seatMap.append(tag);
+    groupTags.set(info.group, {tag, pts: new Map()});
+  }
+  const place = (seat, x, y) => {
+    const label = labels[seat - 1];
+    if (!label) return;
     label.style.left = x.toFixed(3) + '%';
     label.style.top = y.toFixed(3) + '%';
-  }, {mode:'live'});
-  document.getElementById('room-title').focus({preventScroll:true});
-
-  const embedded = parent !== window && new URLSearchParams(location.search).get('from') === 'cabin';
-  if (embedded) {
-    const returnToCabin = () => parent.postMessage('cabin-classroom-return', location.origin);
-    document.getElementById('back').addEventListener('click', event => {
-      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      returnToCabin();
-    });
-    window.addEventListener('keydown', event => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      returnToCabin();
-    });
-    parent.postMessage('cabin-classroom-ready', location.origin);
-  }
-
-  window.CabinClassroomPresence?.start();
-  if (!sim) return;
-  const panel = document.getElementById('sim-panel');
-  if (panel) panel.hidden = false;
+    const info = plan.seats[seat - 1];
+    const g = groupTags.get(info.group);
+    g.pts.set(seat, {x, y});
+    if (g.pts.size === 4) {
+      const pts = [...g.pts.values()];
+      const gx = pts.reduce((a, p) => a + p.x, 0) / 4;
+      const gy = Math.min(...pts.map(p => p.y));
+      g.tag.style.left = gx.toFixed(3) + '%';
+      g.tag.style.top = (gy - 3.2).toFixed(3) + '%';
+    }
+  };
+  room.makeClassroom(document.getElementById('room'), place);
+  document.body.classList.add('ble-live');
   const script = document.createElement('script');
-  script.src = 'assets/simulator.js';
+  script.src = 'assets/mac-live.js';
   document.body.append(script);
 })();

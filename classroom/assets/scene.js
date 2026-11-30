@@ -1,24 +1,19 @@
 (() => {
-  const halfWidth = 5.9, front = -6.18, rear = 7.15, wallHeight = 3.18;
+  // Seat plan comes from classroom/roster.json (13 groups x 4 seats), see roster-core.js.
+  const seatPlan = window.QiemanRosterCore.buildSeatPlan(window.QiemanRosterData);
+  const halfWidth = seatPlan.halfWidth || 7.45, front = -6.18, rear = seatPlan.rear, wallHeight = 3.18;
   const roomWidth = halfWidth * 2, roomDepth = rear - front, roomCenter = (rear + front) / 2;
-  const deskWidth = 2.32, deskDepth = .74, chairOffset = .71, seatSpacing = .60;
+  const deskWidth = 2.56, deskDepth = .74, chairOffset = .71, seatSpacing = .66;
   const stageFront = -4.63, doorZ = -3.74;
   const stageHeight = .16;
-  const whiteboard = {x:1.47,z:-5.83,width:2.56};
-  const lectern = {x:-.62,z:-5.36};
+  const whiteboard = {x:1.85,z:-5.83,width:2.86};
+  const lectern = {x:-.78,z:-5.36};
   const televisions = [
-    {x:-3.61,z:-5.34,width:2.22,yaw:.095},
-    {x:3.94,z:-5.34,width:2.22,yaw:-.095}
+    {x:-4.56,z:-5.34,width:2.58,yaw:.095},
+    {x:4.97,z:-5.34,width:2.58,yaw:-.095}
   ];
-  const tableBanks = [-3.43, 0, 3.43];
-  const tables = Array.from({length:7}, (_, row) => {
-    // Append the rear center desk so seats 37–40 keep their original positions.
-    const banks = row === 6 ? [tableBanks[0], tableBanks[2], tableBanks[1]] : tableBanks;
-    return banks.map(x => ({x,z:-3.78 + row * 1.48}));
-  }).flat();
-  const seatPositions = tables.flatMap(({x,z}) => [-seatSpacing,seatSpacing].map(offset => ({
-    x:x + offset, z:z + chairOffset
-  })));
+  const tables = seatPlan.tables.map(({x,z}) => ({x,z}));
+  const seatPositions = seatPlan.seats.map(({x,z}) => ({x,z}));
   const botArt = window.CabinBotArt;
   const botStyles = [
     ['orb','green'], ['tile','blue'], ['cloud','pink'], ['pebble','teal'],
@@ -48,7 +43,7 @@
   }
   function poseTarget(occupant) {
     const seatIndex = Number.isInteger(occupant.seat) ? occupant.seat - 1 : -1;
-    if (occupant.state === 'seated' && seatIndex >= 0 && seatIndex < seatPositions.length) {
+    if ((occupant.state === 'seated' || occupant.state === 'focused') && seatIndex >= 0 && seatIndex < seatPositions.length) {
       const seat = seatPositions[seatIndex];
       return {x:seat.x, z:seat.z - .07, rotX:-.67, seated:true};
     }
@@ -63,9 +58,10 @@
       row.label.className = 'occupant-label';
       root.append(row.label);
     }
-    const suffix = row.state === 'uncertain' ? ' 不确定' : row.state === 'frozen' ? ' 已冻结' : '';
+    const suffix = row.state === 'focused' ? ' 🔥专注' : row.state === 'uncertain' ? ' 不确定' : row.state === 'frozen' ? ' 已冻结' : '';
     row.label.textContent = row.studentNo + (row.displayName ? ' ' + row.displayName : '') + suffix;
     row.label.dataset.state = row.state || '';
+    row.label.classList.toggle('is-focused', row.state === 'focused');
     row.label.classList.toggle('is-uncertain', row.state === 'uncertain');
     row.label.classList.toggle('is-frozen', row.state === 'frozen');
   }
@@ -80,22 +76,66 @@
     }
   }
   function integrate(now) {
-    const dt = lastTick ? Math.min(.1, (now - lastTick) / 1000) : 0;
+    const dt = lastTick ? Math.min(.05, (now - lastTick) / 1000) : 1/60;
     lastTick = now;
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const k = dt === 0 ? 0 : 1 - Math.exp(-dt / (reduce ? .001 : .25));
+    const k = reduce ? 1 : 1 - Math.exp(-dt / .13);
     let moving = false;
     for (const row of tracked.values()) {
+      const oldX = row.x, oldZ = row.z;
       row.x += (row.targetX - row.x) * k;
       row.z += (row.targetZ - row.z) * k;
       row.y += (row.targetY - row.y) * k;
       row.rotX += (row.targetRotX - row.rotX) * k;
-      if (Math.hypot(row.targetX - row.x, row.targetZ - row.z) > .004) moving = true;
-      if (Math.abs(row.targetY - row.y) > .004 || Math.abs(row.targetRotX - row.rotX) > .004) moving = true;
+      const distance = Math.hypot(row.x-oldX,row.z-oldZ);
+      const active = row.state === 'walking' && !row.seated;
+      const speed = dt ? distance / dt : 0;
+      row.energy = (row.energy || 0) + ((active ? Math.min(1,speed/.8) : 0) - (row.energy || 0)) * k;
+      row.phase = (row.phase || 0) + distance * 12;
+      const targetYaw = active && distance > .0001 ? Math.atan2(row.x-oldX,row.z-oldZ) : (row.seated ? yawFor(row.studentId) : row.yaw);
+      row.yaw += Math.atan2(Math.sin(targetYaw-row.yaw),Math.cos(targetYaw-row.yaw)) * k;
+      const bounce = reduce ? 0 : Math.abs(Math.sin(row.phase)) * .045 * row.energy;
+      const sway = reduce ? 0 : Math.sin(row.phase) * .10 * row.energy;
+      const isFocused = row.state === 'focused' && row.seated;
+      const tSec = now * .001;
+      const focusBob = (!reduce && isFocused) ? Math.abs(Math.sin(tSec * 5.2 + (row.seat || 0))) * .022 : 0;
+      const focusTilt = (!reduce && isFocused) ? Math.sin(tSec * 3.1 + (row.seat || 0)) * .045 : 0;
       if (row.object) {
-        row.object.position.set(row.x, row.y, row.z);
-        row.object.rotation.x = row.rotX;
+        row.object.position.set(row.x, row.y + bounce + focusBob, row.z);
+        row.object.rotation.set(row.rotX, row.yaw, sway + focusTilt, 'YXZ');
+        const sx = isFocused ? .47 * (1 + .028 * Math.sin(tSec * 5.2)) : .47 * (1 + .04 * row.energy * Math.sin(row.phase));
+        const sy = isFocused ? .47 * (1 - .024 * Math.sin(tSec * 5.2)) : .47 * (1 - .045 * row.energy * Math.sin(row.phase));
+        row.object.scale.set(sx, sy, .47);
+        if (row.halo) {
+          row.halo.position.set(row.x,.012,row.z);
+          row.halo.visible = active && row.energy > .03;
+          row.halo.material.opacity = .24 * row.energy;
+        }
+        if (row.focusFx) {
+          row.focusFx.visible = isFocused;
+          if (isFocused) {
+            row.focusFx.position.set(row.x, row.y - .18, row.z);
+            const pulse = .5 + .5 * Math.sin(tSec * 3.6 + (row.seat || 0));
+            row.focusAura.scale.setScalar(1 + pulse * .16);
+            row.focusAura.material.opacity = .42 + pulse * .32;
+            const rip = (tSec * .75 + ((row.seat || 0) * .17)) % 1;
+            row.focusRipple.scale.setScalar(.85 + rip * .95);
+            row.focusRipple.material.opacity = (1 - rip) * .55;
+            row.focusSparks.forEach((sp, idx) => {
+              const p = (tSec * .55 + idx * .2 + (row.seat || 0) * .13) % 1;
+              const ang = tSec * 1.9 + idx * (Math.PI * 2 / 5);
+              const rad = .32 + Math.sin(p * Math.PI) * .12;
+              sp.position.set(Math.cos(ang) * rad, .08 + p * .78, Math.sin(ang) * rad);
+              const sc = Math.sin(p * Math.PI) * 1.15;
+              sp.scale.setScalar(Math.max(.01, sc));
+              sp.rotation.y = tSec * 3 + idx;
+            });
+          }
+        }
       }
+      if (isFocused || Math.hypot(row.targetX-row.x,row.targetZ-row.z) > .003 ||
+          Math.abs(row.targetY-row.y) > .003 || Math.abs(row.targetRotX-row.rotX) > .003 ||
+          row.energy > .02 || Math.abs(Math.atan2(Math.sin(targetYaw-row.yaw),Math.cos(targetYaw-row.yaw))) > .005) moving = true;
     }
     return moving;
   }
@@ -105,6 +145,10 @@
     row.displayName = String(occupant.displayName ?? '');
     row.state = occupant.state || 'waiting';
     row.seat = Number.isInteger(occupant.seat) ? occupant.seat : null;
+    if (!fresh && (row.state === 'uncertain' || row.state === 'frozen')) {
+      row.targetX = row.x; row.targetZ = row.z; row.targetRotX = row.rotX;
+      ensureLabel(row); return;
+    }
     row.targetX = pose.x;
     row.targetZ = pose.z;
     row.targetRotX = pose.rotX;
@@ -147,6 +191,8 @@
   function setOccupantPose(studentId, pose) {
     const row = tracked.get(studentId);
     if (!row || !pose) return;
+    if (row.state === pose.state && row.seat === pose.seat &&
+        Math.hypot(row.targetX - pose.x, row.targetZ - ((pose.state === 'seated' || pose.state === 'focused') ? pose.z - .07 : pose.z)) < .001) return;
     remember(row, {
       studentNo:row.studentNo, displayName:row.displayName,
       x:pose.x ?? row.targetX, z:pose.z ?? row.targetZ,
@@ -172,7 +218,7 @@
       return image;
     });
     function draw() {
-      const w = frame.clientWidth, h = frame.clientHeight;
+      const w = canvas.clientWidth, h = canvas.clientHeight;
       if (!w || !h) return;
       const unit = Math.min((w - 20) / roomWidth,(h - 20) / roomDepth);
       const left = (w - roomWidth * unit) / 2, top = (h - roomDepth * unit) / 2;
@@ -185,7 +231,7 @@
           context.fillRect(screenX(x),screenY(z),width*unit,depth*unit);
         };
         fill(-halfWidth,front,roomWidth,roomDepth,'#987453');
-        fill(-5.2,front+.12,10.4,stageFront-front-.12,'#5b4535');
+        fill(-halfWidth+.7,front+.12,roomWidth-1.4,stageFront-front-.12,'#5b4535');
         fill(halfWidth-.18,doorZ-.6,.18,1.2,'#865946');
         fill(whiteboard.x-whiteboard.width/2,whiteboard.z-.06,whiteboard.width,.12,'#f5efe1');
         fill(lectern.x-.41,lectern.z-.24,.82,.48,'#c7b095');
@@ -232,7 +278,7 @@
     let layout = null;
     const originalDraw = draw;
     function drawFrame() {
-      const w = frame.clientWidth, h = frame.clientHeight;
+      const w = canvas.clientWidth, h = canvas.clientHeight;
       const unit = Math.min((w - 20) / roomWidth,(h - 20) / roomDepth);
       const left = (w - roomWidth * unit) / 2, top = (h - roomDepth * unit) / 2;
       layout = w && h && unit ? {
@@ -265,7 +311,7 @@
       const rect = canvas.getBoundingClientRect();
       const x = layout.invertX(clientX - rect.left);
       const z = layout.invertZ(clientY - rect.top);
-      if (x < -6.2 || x > 6.2 || z < -6.3 || z > 7.3) return null;
+      if (x < -halfWidth - .3 || x > halfWidth + .3 || z < front - .12 || z > rear + .15) return null;
       return {x, z};
     };
     if (canvas.dataset) canvas.dataset.mode = live ? 'live' : 'decor';
@@ -283,7 +329,7 @@
     }
     if (!renderer) return makeFlatClassroom(canvas, marker, options);
 
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = T.SRGBColorSpace;
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.07;
@@ -304,7 +350,7 @@
     key.castShadow=true;key.shadow.mapSize.set(1024,1024);
     key.shadow.bias=-.00022;key.shadow.normalBias=.016;
     scene.add(key,key.target);
-    for (const [x,z,intensity] of [[2.74,2.21,13],[.22,-3.85,18]]) {
+    for (const [x,z,intensity] of [[2.74,2.21,13],[.22,-3.85,18],[-2.4,rear-3.2,13]]) {
       const fill=new T.SpotLight(0xffe1b7,intensity,8,1.08,.77,2);
       fill.position.set(x,3.02,z);fill.target.position.set(x,.12,z-.35);
       scene.add(fill,fill.target);
@@ -501,12 +547,14 @@
     }
     function applyLook(row) {
       const faded = row.state === 'uncertain' || row.state === 'frozen';
+      const focused = row.state === 'focused';
       const color = row.baseColor.clone();
       if (row.state === 'frozen') color.lerp(new T.Color('#9a938a'), .65);
+      else if (focused) color.lerp(new T.Color('#ffe89a'), .22);
       row.shell.material.opacity = faded ? .45 : 1;
       row.shell.material.color.copy(color);
-      row.shell.material.emissive.copy(color);
-      row.shell.material.emissiveIntensity = row.state === 'frozen' ? .08 : .22;
+      row.shell.material.emissive.copy(focused ? new T.Color('#fbbf24') : color);
+      row.shell.material.emissiveIntensity = row.state === 'frozen' ? .08 : (focused ? .42 : .22);
       row.shell.material.depthWrite = !faded;
       for (const eye of row.eyes) {
         eye.material.opacity = faded ? .45 : 1;
@@ -548,7 +596,32 @@
           row.shell = built.shell;
           row.eyes = built.eyes;
           row.baseColor = built.baseColor;
-          row.dispose = built.dispose;
+          const halo = new T.Mesh(new T.RingGeometry(.28,.34,32),new T.MeshBasicMaterial({color:row.tint,transparent:true,opacity:0,depthWrite:false,side:T.DoubleSide}));
+          halo.rotation.x=-Math.PI/2; halo.visible=false; plinth.add(halo); row.halo=halo;
+          const focusFx = new T.Group();
+          const focusAura = new T.Mesh(new T.RingGeometry(.27,.40,32),new T.MeshBasicMaterial({color:'#facc15',transparent:true,opacity:.6,depthWrite:false,side:T.DoubleSide}));
+          focusAura.rotation.x = -Math.PI/2;
+          const focusRipple = new T.Mesh(new T.RingGeometry(.28,.33,32),new T.MeshBasicMaterial({color:'#fef08a',transparent:true,opacity:.5,depthWrite:false,side:T.DoubleSide}));
+          focusRipple.rotation.x = -Math.PI/2;
+          focusFx.add(focusAura, focusRipple);
+          const sparkGeo = new T.OctahedronGeometry(.042, 0);
+          const sparkMat = new T.MeshBasicMaterial({color:'#fde047',transparent:true,opacity:.92});
+          const focusSparks = Array.from({length:5}, () => {
+            const m = new T.Mesh(sparkGeo, sparkMat);
+            focusFx.add(m);
+            return m;
+          });
+          focusFx.visible = false;
+          plinth.add(focusFx);
+          row.focusFx = focusFx; row.focusAura = focusAura; row.focusRipple = focusRipple; row.focusSparks = focusSparks;
+          row.dispose = () => {
+            built.dispose();
+            halo.removeFromParent(); halo.geometry.dispose(); halo.material.dispose();
+            focusFx.removeFromParent();
+            focusAura.geometry.dispose(); focusAura.material.dispose();
+            focusRipple.geometry.dispose(); focusRipple.material.dispose();
+            sparkGeo.dispose(); sparkMat.dispose();
+          };
           row.builtStyle = row.styleKey;
           plinth.add(row.object);
           row.seatedY = cushionTop - boundsMin(row.object, -.67, row.yaw);
@@ -559,11 +632,10 @@
           row.y = row.targetY;
           row.snapY = false;
         }
-        applyLook(row);
+        if(row.lookState !== row.state || row.lookStyle !== row.styleKey){applyLook(row);row.lookState=row.state;row.lookStyle=row.styleKey;}
         row.object.position.set(row.x, row.y, row.z);
         row.object.rotation.set(row.rotX, row.yaw, 0, 'YXZ');
       }
-      draw();
     }
 
     const roomCorners = [-halfWidth-.23,halfWidth+.23].flatMap(x =>
@@ -574,7 +646,7 @@
     function fitCamera(w,h) {
       // Give wide screens a closer, lower view. The steeper portrait angle keeps rows legible.
       const wide=T.MathUtils.clamp((w/h-.82)/.78,0,1);
-      camera.position.set(0,T.MathUtils.lerp(21.8,15.4,wide),T.MathUtils.lerp(23.2,22.5,wide));
+      camera.position.set(0,T.MathUtils.lerp(21.8,15.4,wide),T.MathUtils.lerp(23.2,22.5,wide)+(rear-7.15));
       camera.lookAt(0,.9,roomCenter);
       camera.updateMatrixWorld();
       let halfWidthSlope=0, bottom=Infinity, top=-Infinity;
@@ -591,7 +663,7 @@
       camera.setViewOffset(w,h,0,-h*(top+bottom)/(4*field),w,h);
     }
     function draw() {
-      const w=frame.clientWidth,h=frame.clientHeight;
+      const w=canvas.clientWidth,h=canvas.clientHeight;
       if(!w||!h)return;
       if(w!==width||h!==height){
         width=w;height=h;
@@ -619,7 +691,7 @@
         drawPending=false;
         const moving = live && integrate(now);
         draw();
-        if (moving) queueDraw();
+        if (moving) queueDraw(); else lastTick=0;
       });
     }
     new ResizeObserver(queueDraw).observe(frame);
@@ -637,7 +709,7 @@
       pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
       raycaster.setFromCamera(pointer, camera);
       if (!raycaster.ray.intersectPlane(floorPlane, hit)) return null;
-      if (hit.x < -6.2 || hit.x > 6.2 || hit.z < -6.3 || hit.z > 7.3) return null;
+      if (hit.x < -halfWidth - .3 || hit.x > halfWidth + .3 || hit.z < front - .12 || hit.z > rear + .15) return null;
       return {x:hit.x, z:hit.z};
     };
     if (canvas.dataset) canvas.dataset.mode = live ? 'live' : 'decor';
@@ -648,6 +720,7 @@
     makeClassroom,
     seatCount:seatPositions.length,
     seatPositions:Object.freeze(seatPositions),
+    seatPlan,
     setOccupants,
     setOccupantPose,
     getOccupantPose,

@@ -1,0 +1,11 @@
+name = "qieman-classroom-presence"
+main = "src/index.js"
+compatibility_date = "2025-04-07"
+
+[[durable_objects.bindings]]
+name = "CLASSROOM_ROOM"
+class_name = "ClassroomPresence"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ClassroomPresence"]

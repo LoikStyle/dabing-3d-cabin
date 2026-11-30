@@ -76,6 +76,7 @@ def build(output):
     config = json.dumps({
         "botsEndpoint": bots_endpoint(),
         "classEndpoint": class_endpoint(),
+        "macApiBase": os.environ.get("QIEMAN_MAC_API", "").strip().rstrip("/"),
     }, ensure_ascii=False)
     (output / "site-config.js").write_text(f"window.CabinPublication = Object.freeze({config});\n", encoding="utf-8")
     copy2(ROOT / "house.css", output / "house.css")

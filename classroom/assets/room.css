@@ -157,6 +157,17 @@ dialog{width:min(510px,calc(100vw - 25px));background:#21392e;color:var(--cream)
 .occupant-label.is-uncertain,.occupant-label.is-frozen{opacity:.8}
 .occupant-label.is-uncertain{color:#f8dba8}
 .occupant-label.is-frozen{color:#e4d7f4;background:#3a3144ea}
+.occupant-label.is-focused{
+  color:#fff8dc;
+  background:linear-gradient(135deg,#78350ff2,#b45309f2);
+  border-color:#fde047;
+  box-shadow:0 0 10px #facc1599,0 0 2px #fef08a;
+  animation:focusTagPulse 1.8s ease-in-out infinite;
+}
+@keyframes focusTagPulse{
+  0%,100%{transform:translate(-50%,-118%) scale(1);box-shadow:0 0 8px #facc1588}
+  50%{transform:translate(-50%,-126%) scale(1.06);box-shadow:0 0 16px #fde047cc}
+}
 body.sim-mode .seat{pointer-events:auto;cursor:pointer}
 #sim-panel{
   position:absolute;
@@ -197,3 +208,36 @@ body.sim-mode .seat{pointer-events:auto;cursor:pointer}
 .arrive-page form{display:grid;gap:12px;margin:18px 0}
 .arrive-page label{display:grid;gap:6px;color:#e4dec4;font-size:13px}
 .arrive-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+
+/* Dedicated simulation layout; live classroom remains unchanged. */
+body.ble-demo .classroom{grid-template-rows:auto minmax(0,1fr);height:100svh;min-height:640px}
+body.ble-demo .room-header{grid-row:1;align-items:center;padding:16px 22px;gap:10px}
+body.ble-demo .room-header h1{font-size:clamp(20px,2.2vw,30px);letter-spacing:.025em}
+body.ble-demo .room-frame{grid-row:2;height:auto;align-self:stretch;margin:0 12px 12px;border:1px solid #d7af7724;border-radius:20px;background:radial-gradient(ellipse at 44% 46%,#6b5540 0%,#36281f 60%,#251b15 100%)}
+body.ble-demo .room-frame canvas,body.ble-demo #seat-map,body.ble-demo #occupant-labels{width:calc(100% - 296px)}
+body.ble-demo .occupant-label{background:#211a14d9;border-color:#f3d1a044;font-size:10px;box-shadow:0 2px 7px #170e0a60}
+body.ble-demo .occupant-label[data-state=seated]{display:none}
+body.ble-demo .occupant-label[data-state=walking]{color:#ffe0a9;background:#332817f2;border-color:#f2b96d99}
+.ble-panel{position:absolute;right:16px;top:16px;bottom:16px;width:270px;border:1px solid #e8bd7833;border-radius:16px;padding:18px;background:linear-gradient(155deg,#392b22f5,#211913f5);box-shadow:0 14px 36px #160e093b;overflow:auto}
+.ble-top{display:flex;justify-content:space-between;gap:6px;align-items:start}
+.ble-kicker{color:#dcb77d;font-size:10px;letter-spacing:.12em}
+.ble-panel h2{margin:8px 0 0;font:700 22px/1.1 var(--display);color:#f7e5cb}
+.ble-pill{font:600 8px var(--mono);color:#edc58a;background:#6d4c273a;border:1px solid #b48b5344;border-radius:20px;padding:5px 7px}
+.ble-panel p{font-size:12px;color:#c4b29d;line-height:1.7}
+.ble-actions{display:flex;gap:6px;flex-wrap:wrap;margin:15px 0 10px}
+.ble-actions .quiet{font-size:11px;padding:7px 9px;border-radius:8px}
+.ble-progress{height:3px;border-radius:3px;background:#b8976426;overflow:hidden}
+.ble-progress span{height:100%;display:block;background:#e5bd80;border-radius:3px}
+.ble-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:18px 0}
+.ble-stats span{background:#a18a6710;border:1px solid #d5b88b20;border-radius:10px;padding:10px 4px;text-align:center;font-size:10px;color:#cdb99d}
+.ble-stats b{display:block;font:500 23px var(--mono);color:#f1d5a6;margin-bottom:5px}
+.ble-selection{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:11px;color:#cdb99d;margin-bottom:14px}
+.ble-selection select{width:56px;padding:4px;background:#2b211a}
+#ble-estimate{flex-basis:100%;font-size:10px;color:#d6b888}
+.ble-signal{display:grid;grid-template-columns:24px 1fr 57px;gap:6px;align-items:center;margin:11px 0;font:10px var(--mono);color:#d2c2ad}
+.ble-signal i{height:5px;background:#a69b822b;border-radius:5px;overflow:hidden}
+.ble-signal em{display:block;background:linear-gradient(90deg,#8eac87,#e8c17e);height:100%;border-radius:5px;transition:width .2s}
+.ble-signal b{text-align:right;font-weight:500}
+@media(max-width:700px){body.ble-demo .classroom{height:auto;min-height:100svh;grid-template-rows:auto auto}body.ble-demo .room-frame{height:calc(min(100vw,520px) + 310px);min-height:620px;margin:0 8px 8px}body.ble-demo .room-frame canvas,body.ble-demo #seat-map,body.ble-demo #occupant-labels{width:100%;height:calc(100% - 310px)}.ble-panel{top:auto;bottom:8px;left:8px;right:8px;width:auto;height:294px;padding:12px;display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;align-content:start}.ble-panel .ble-top,.ble-panel p,.ble-actions,.ble-progress{grid-column:1/-1;margin:0}.ble-panel h2{font-size:18px;margin-top:4px}.ble-panel p{font-size:10px}.ble-stats{margin:5px 0;align-self:start}.ble-stats span{padding:7px 2px}.ble-stats b{font-size:18px}.ble-selection{margin:4px 0;gap:4px}.ble-signal{margin:7px 0}.ble-panel .ble-actions{margin:4px 0}.ble-panel .ble-pill{font-size:8px}}
+
+body.ble-demo .room-controls > a[href="?ble-demo=1"],body.ble-demo .room-controls > a[href="arrive.html"]{display:none}

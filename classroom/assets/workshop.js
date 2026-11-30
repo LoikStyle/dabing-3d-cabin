@@ -170,8 +170,8 @@
     box(.20,.022,1.15,wallX-.13,.014,doorZ,oak);
     const stageDepth=stageFront-front-.17, stageZ=stageFront-stageDepth/2;
     const platformTop=.029;
-    box(10.60,stageHeight-platformTop,stageDepth,0,(stageHeight-platformTop)/2,stageZ,darkWood);
-    box(10.54,platformTop,stageDepth-.033,0,stageHeight-platformTop/2,stageZ,standard(0x635647)).receiveShadow=true;
+    box(width-1.20,stageHeight-platformTop,stageDepth,0,(stageHeight-platformTop)/2,stageZ,darkWood);
+    box(width-1.26,platformTop,stageDepth-.033,0,stageHeight-platformTop/2,stageZ,standard(0x635647)).receiveShadow=true;
 
     const board=new T.Group();
     board.position.set(whiteboard.x,stageHeight,whiteboard.z);
